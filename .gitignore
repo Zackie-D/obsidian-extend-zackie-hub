@@ -1,0 +1,16 @@
+# Build output
+/dist/
+/main.js
+*.zip
+node_modules/
+
+# Personal vault and per-device state
+.obsidian/
+.codex/
+data.json
+data.json.*
+*.log
+.env
+.env.*
+.DS_Store
+Thumbs.db

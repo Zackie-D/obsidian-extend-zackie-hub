@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+
+const read = (name) => readFileSync(new URL('../dist/zackie-workbench/' + name, import.meta.url), 'utf8');
+const source = read('main.js');
+const manifest = JSON.parse(read('manifest.json'));
+
+// Exercise the shipped CommonJS module. No filesystem, network or real vault is exposed to it.
+async function start({mobile = false, files = [], initial = null} = {}) {
+  const noop = () => {};
+  const module = {};
+  const notices = [];
+  const disk = { data: structuredClone(initial), writes: 0 };
+  let createView;
+  let frame;
+  const app = {
+    appId: 'demo',
+    vault: {
+      on: noop,
+      getName: () => 'Demo',
+      getMarkdownFiles: () => files.slice(),
+      getFileByPath: path => files.find(f => f.path === path),
+      cachedRead: async file => file.text,
+      adapter: { exists: async () => disk.data !== null }
+    },
+    metadataCache: {
+      on: noop, resolvedLinks: {},
+      getFileCache: file => ({tags: file.tags, headings: []})
+    },
+    workspace: {on: noop, onLayoutReady: noop, getLeavesOfType: () => []}
+  };
+  const api = {
+    Platform: {isMobile: mobile, isDesktopApp: !mobile},
+    getAllTags: meta => meta.tags,
+    addIcon: noop, removeIcon: noop,
+    Notice: class {constructor(text) { notices.push(text); }},
+    Plugin: class {
+      app = app;
+      manifest = {...manifest, dir: 'config/plugins/' + manifest.id};
+      register() {}
+      registerView(id, factory) { assert.equal(id,manifest.id);createView=factory; }
+      registerEvent() {}
+      registerInterval() {}
+      registerObsidianProtocolHandler() {}
+      addCommand() {}
+      addRibbonIcon() {return {style:{setProperty:noop},classList:{add:noop}};}
+      async loadData(){return structuredClone(disk.data);}
+      async saveData(data){disk.data=structuredClone(data);disk.writes++;}
+    },
+    ItemView: class {
+      app = app;
+      contentEl = {
+        style:{},empty:noop,createDiv:noop,replaceChildren:child=>{frame=child;},
+        ownerDocument:{createElement:tag=>{assert.equal(tag,'iframe');return {style:{},setAttribute:noop};}}
+      };
+    }
+  };
+  runInNewContext(source, {
+    module, window:{setInterval:noop}, clearTimeout:noop,
+    require: id => {assert.equal(id,'obsidian');return api;}
+  },{filename:'main.js'});
+  const plugin = new module.exports();
+  await plugin.onload();
+  const view = createView({});
+  await view.onOpen();
+  return {plugin, view, frame, disk, notices};
+}
+
+for (const mobile of [false, true]) {
+  test('Self-contained empty vault startup on ' + (mobile ? 'mobile':'desktop'), async()=>{
+    assert.equal(manifest.isDesktopOnly,false);
+    const {plugin,frame,disk,notices} = await start({mobile});
+    assert.deepEqual(notices,[]);
+    assert.match(frame.srcdoc, /id="app"/);
+    assert.match(frame.srcdoc, /\.folio-dialog/);
+    assert.doesNotMatch(frame.srcdoc, /@workbench-css|<script\b/i);
+    assert.equal(plugin.get('usage',false),false);
+    assert.deepEqual(disk.data.personalTodos,[]);
+    assert.deepEqual(disk.data.events,[]);
+    assert.equal(disk.writes,1);
+  });
+}
+
+test('The current vault supplies reading labels, folders and the weekly report', async()=>{
+  const files = ['Journal/Draft','待读清单/Chapter','周报','Ideas'].map((name,i)=>({
+    path:name+'.md',basename:name.split('/').pop(),extension:'md',
+    text:'Sample note',tags:i===0?['#read-later']:[],stat:{mtime:100+i}
+  }));
+  const {view,notices}=await start({files});
+  assert.deepEqual(notices,[]);
+  // Simulate the mounted view accepting its next index without a browser DOM.
+  view.ui = { updateIndex: () => true };
+  await view.refresh();
+  assert.equal(view.snapshot.docs.length,4);
+  assert.equal(view.snapshot.docs.filter(n=>n.todo).length,2);
+  assert.equal(view.snapshot.report.name,'周报');
+});
+
+test('An existing data file is retained and concurrent updates are not overwritten',async()=>{
+  const initial={schema:1,personalTodos:[{id:'one',name:'Read'}],events:[],accent:'blue'};
+  const {plugin,disk,notices}=await start({initial});
+  assert.equal(disk.writes,0);
+  assert.equal(plugin.get('accent'),'blue');
+  plugin.record('Example.md');
+  await plugin.saving;
+  assert.equal(disk.data.personalTodos[0].name,'Read');
+  assert.equal(disk.data.events.length,1);
+  assert.ok(!('usage' in disk.data));
+  disk.data.accent='rose';
+  plugin.put('accent','violet');
+  await plugin.saving;
+  assert.equal(disk.data.accent,'rose');
+  assert.equal(notices.length,1);
+  assert.equal(plugin.put('pause',true),false);
+});

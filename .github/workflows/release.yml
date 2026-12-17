@@ -1,0 +1,48 @@
+name: Build and release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['[0-9]*.[0-9]*.[0-9]*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: npm run package
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: npm run package
+      - name: Publish the two Obsidian files and the installable ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$GITHUB_REF_NAME"
+          archive="dist/zackie-workbench-$version.zip"
+          gh release create "$version" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Zackie 工作台 $version" --notes-file RELEASE.md \
+            dist/zackie-workbench/main.js dist/zackie-workbench/manifest.json "$archive"
+          gh release download "$version" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/published"
+          for file in main.js manifest.json; do
+            cmp "dist/zackie-workbench/$file" "$RUNNER_TEMP/published/$file"
+          done
+          cmp "$archive" "$RUNNER_TEMP/published/$(basename "$archive")"

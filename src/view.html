@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Zackie 工作台 · 只读浏览</title>
+<style>/* @workbench-css */</style>
+</head>
+<body>
+<main id="app">
+  <aside class="rail glass" id="rail">
+    <button class="brand" data-nav="home" aria-label="Zackie Hub 主页">
+      <i class="logo"></i>
+      <strong>Zackie Hub</strong>
+    </button>
+    <nav id="nav" aria-label="主导航"></nav>
+    <div class="rail-bottom">
+      <div class="user"><div class="avatar">我</div><div><strong>个人空间</strong></div><button data-action="collapse" data-icon="panel" title="收起侧栏" aria-label="收起侧栏"></button></div>
+    </div>
+  </aside>
+  <header class="head">
+    <button data-action="menu" class="mobile-menu" data-icon="menu" aria-label="打开导航"></button>
+    <div class="title"><h1>工作台</h1><p id="date"></p></div>
+    <button class="search rim" data-action="search" aria-label="搜索待办、执行人或笔记"><i data-icon="search"></i><span>搜索待办、执行人或笔记...</span><kbd>⌘ K</kbd></button>
+    <div class="actions">
+      <button data-action="alerts" aria-label="待办提醒" class="bare ping" data-icon="bell" title="待办提醒"></button>
+      <div class="theme-tool" role="group" aria-label="外观">
+        <button data-action="theme" aria-label="切换到浅色" class="bare" data-icon="sun" title="切换到浅色"></button>
+        <button data-action="palette" aria-label="选择主题色" aria-controls="popup" aria-expanded="false"><i></i><span data-icon="down"></span></button>
+      </div>
+      <div class="new rim"><button data-action="report"><i data-icon="book"></i><span>最近更新</span></button><button aria-label="更多工作入口" data-action="resources" data-icon="down"></button></div>
+    </div>
+  </header>
+  <section class="stats" aria-label="待办概览" id="stats"></section>
+  <section class="board">
+    <h2>待办看板 <span id="myCount"></span></h2>
+    <div class="toolbar">
+      <div class="tabs" id="tabs"></div>
+      <button class="tool" id="priorityFilter" data-action="board-priority" aria-label="筛选优先级"><i data-icon="filter"></i><span id="priorityName">全部优先级</span></button>
+      <div class="spacer"></div>
+      <button class="tool" data-action="sort" aria-label="待办排序"><i data-icon="sort"></i><span id="sortName">优先级</span></button>
+      <button class="tool" data-action="layout" data-icon="list" title="切换列表视图" aria-label="切换列表视图"></button>
+    </div>
+    <div class="board-body">
+      <div id="tasks" class="glass" aria-label="我的待办">
+        <div id="todoList" role="region" aria-label="待办列表"></div>
+        <div class="capture-panel">
+          <div class="quick-entry"><input id="quickTitle" autocomplete="off" maxlength="300" placeholder="输入待办，回车添加" aria-label="输入待办"><button class="detailed-add" data-action="compose" data-icon="calendar-plus" title="设置截止日期与优先级" aria-label="新增带日期的待办"></button><button data-action="quick-add" data-icon="plus" title="新增待办" aria-label="新增待办"></button></div>
+          <div class="quick-options"><label title="优先级"><i data-icon="flag"></i><select aria-label="快速添加优先级" id="quickPriority"><option>P0</option><option selected>P1</option><option>P2</option></select></label><label title="执行人"><i data-icon="user-round"></i><input aria-label="快速添加执行人" list="ownerSuggestions" id="quickOwner" placeholder="执行人" autocomplete="off" maxlength="60" value="我"></label><datalist id="ownerSuggestions"></datalist></div>
+        </div>
+      </div>
+      <div class="stage" role="region" aria-roledescription="轮播" aria-label="知识库文件夹" tabindex="0">
+        <div class="scene"><div id="rack"></div></div>
+      </div>
+      <section id="recent" aria-label="最近阅读"></section>
+    </div>
+  </section>
+  <section class="timeline glass">
+    <div class="time-head"><h2>待办时间线</h2><i data-icon="calendar"></i><span id="month"></span><button data-openview="undated" id="source" title="查看未排期待办"></button><div class="spacer"></div>
+      <button class="flat" data-action="back" data-icon="left" aria-label="上一周期"></button>
+      <button class="flat" data-action="forward" data-icon="right" aria-label="下一周期"></button>
+      <button class="flat" data-action="range"><span id="range"></span><i data-icon="down"></i></button>
+      <button class="flat" data-action="today">今天</button>
+    </div>
+    <div id="calendar"></div>
+  </section>
+  <aside class="inspector glass" id="inspector" aria-label="Codex 用量"></aside>
+  <aside class="glass" id="readingStats" aria-label="笔记阅读频率"></aside>
+  <section id="page" hidden></section>
+</main>
+<div class="shade" data-action="close-panel" hidden></div>
+<div id="popup" class="glass" hidden></div>
+<dialog class="glass" aria-labelledby="dialog-title"><header><h2 id="dialog-title"></h2><button class="bare" data-action="close" data-icon="x" aria-label="关闭"></button></header><div id="content"></div></dialog>
+<output aria-live="polite" id="toast"></output>
+
+</body>
+</html>
