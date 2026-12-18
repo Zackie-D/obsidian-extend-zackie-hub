@@ -663,7 +663,7 @@ module.exports = class Workbench extends Plugin {
   }
   syncLabel() {
     if (this.blocked) return '请检查数据冲突';
-    if (mobile) return '跟随知识库 Git';
+    if (mobile) return this.readUnavailable ? '等待数据文件' : this.shared.personalTodos.length + ' 条待办';
     if (!this.target()) return '未开启快速同步';
     return this.syncState || '等待检查';
   }
@@ -684,7 +684,10 @@ module.exports = class Workbench extends Plugin {
         if (!this.gone && !window.document?.hidden) this.onExternalSettingsChange();
       }, 15000),
     );
-    if (mobile) return;
+    if (mobile) {
+      this.watchMobileMirror();
+      return;
+    }
     this.registerInterval(
       window.setInterval(() => {
         if (this.target() && !this.gone && !window.document?.hidden) this.syncNow();
@@ -706,7 +709,16 @@ module.exports = class Workbench extends Plugin {
       await this.onExternalSettingsChange();
       gitCheck(!this.blocked, '请先解决工作台数据冲突');
       const expected = this.target();
-      gitCheck(expected, mobile ? '已重读本地数据，收发请使用知识库 Git' : '请先在设置中心开启快速同步');
+      if (mobile) {
+        if (manual)
+          new Notice(
+            this.readUnavailable
+              ? '数据文件不可用，请确认镜像已完成'
+              : '已从知识库重读 ' + this.shared.personalTodos.length + ' 条待办',
+          );
+        return;
+      }
+      gitCheck(expected, '请先在设置中心开启快速同步');
       const { g, git } = this.gitClient();
       this.status('正在同步…');
       await new Promise((resolve, reject) =>
@@ -760,20 +772,71 @@ module.exports = class Workbench extends Plugin {
   tintRibbon() {
     this.ribbon?.style.setProperty('color', accents[this.get('accent')][2], 'important');
   }
+  // A mirror can replace the entire vault directory while Android has suspended the view.
+  // Reopen the file by path for every read, including the guard before a queued write.
+  async readStore() {
+    const adapter = this.app.vault.adapter;
+    if (mobile && adapter.read) {
+      const raw = await adapter.read(this.dataFile());
+      return workbenchData(JSON.parse(raw.replace(/^\uFEFF/, '')));
+    }
+    return workbenchData(await this.loadData());
+  }
+  waitForMirror() {
+    if (this.readUnavailable) return;
+    this.readUnavailable = true;
+    this.status('等待数据文件');
+    new Notice('工作台数据暂时无法读取，已暂停写入。请检查镜像是否完成，文件恢复后将自动重读。', 8000);
+  }
+  watchMobileMirror() {
+    const resume = () => {
+      if (this.gone || window.document?.hidden) return;
+      void this.onExternalSettingsChange();
+      clearTimeout(this.mirrorRetry);
+      this.mirrorRetry = window.setTimeout(() => {
+        if (!this.gone && !window.document?.hidden) void this.onExternalSettingsChange();
+      }, 1200);
+    };
+    // Android WebView may deliver only one of these when switching back from Termux.
+    for (const [target, event] of [
+      [window.document, 'visibilitychange'],
+      [window.document, 'resume'],
+      [window, 'pageshow'],
+      [window, 'focus'],
+    ]) {
+      if (!target?.addEventListener) continue;
+      target.addEventListener(event, resume);
+      this.register(() => target.removeEventListener(event, resume));
+    }
+    this.register(() => clearTimeout(this.mirrorRetry));
+  }
   async initStore() {
     this.saving = Promise.resolve();
     this.shared = { ...defaults };
     try {
-      const exists = await this.app.vault.adapter.exists(this.manifest.dir + '/data.json');
+      const adapter = this.app.vault.adapter;
+      let exists = await adapter.exists(this.dataFile());
+      if (mobile && !exists && adapter.read) {
+        if (!(await adapter.exists(this.manifest.dir + '/manifest.json'))) {
+          this.waitForMirror();
+          return;
+        }
+        // The mirror may have been mounted between the two existence checks.
+        exists = await adapter.exists(this.dataFile());
+      }
       if (exists) {
         // A restored vault takes precedence over any old device-local snapshot.
-        this.shared = workbenchData(await this.loadData());
+        this.shared = await this.readStore();
       } else {
         this.shared = workbenchData(defaults);
         await this.saveData(this.shared);
       }
       this.persisted = JSON.stringify(this.shared);
     } catch {
+      if (mobile) {
+        this.waitForMirror();
+        return;
+      }
       this.blockStore('工作台数据读取或迁移失败，请检查 data.json 和 Git 合并状态后重新加载插件。');
     }
   }
@@ -802,7 +865,8 @@ module.exports = class Workbench extends Plugin {
         return false;
       }
     }
-    if (this.blocked || key === 'schema' || !Object.hasOwn(defaults, key)) return false;
+    if (this.blocked || this.readUnavailable || key === 'schema' || !Object.hasOwn(defaults, key))
+      return false;
     if (this.shared[key] === value) return true;
     const before = this.shared,
       next = workbenchData({ ...before, [key]: value });
@@ -812,7 +876,8 @@ module.exports = class Workbench extends Plugin {
     this.saving = this.saving
       .then(async () => {
         if (this.blocked) return;
-        const disk = workbenchData(await this.loadData());
+        const disk = await this.readStore();
+        this.readUnavailable = false;
         const merged = same(before, disk) ? next : mergeData(before, next, disk);
         if (!same(merged, disk)) await this.saveData(merged);
         this.persisted = JSON.stringify(merged);
@@ -837,15 +902,26 @@ module.exports = class Workbench extends Plugin {
     return true;
   }
   onExternalSettingsChange() {
-    if (!this.persisted || this.blocked || this.gone) return;
+    if ((!this.persisted && !this.readUnavailable) || this.blocked || this.gone) return;
     this.saving = this.saving
       .then(async () => {
         if (this.blocked || this.gone) return;
-        const next = workbenchData(await this.loadData()),
-          json = JSON.stringify(next);
-        if (json === this.persisted) return;
-        // A later queued write will reconcile the disk state against its own baseline.
-        if (JSON.stringify(this.shared) !== this.persisted) return;
+        let next;
+        try {
+          next = await this.readStore();
+        } catch (e) {
+          if (!mobile) throw e;
+          // A directory rename may briefly remove the file. Keep the last good view;
+          // never create empty data or clear a real write conflict during recovery.
+          this.waitForMirror();
+          return;
+        }
+        if (this.gone) return;
+        // A queued local edit must reconcile with the new file before the view changes.
+        if (this.persisted && JSON.stringify(this.shared) !== this.persisted) return;
+        const json = JSON.stringify(next);
+        if (json === this.persisted && !this.readUnavailable) return;
+        this.readUnavailable = false;
         this.shared = next;
         this.persisted = json;
         this.refreshViews();
@@ -3175,7 +3251,8 @@ function mount(window, document, data, plugin, desk) {
     const summary = plugin.get('usageSummary');
     return `${mobile ? '' : option('data-action="fast-sync"', 'git-branch', '仅工作台快速同步', fast ? '已开启' : '已关闭')}
  ${option('data-action="sync-now"', 'refresh', fast ? '立即同步工作台' : '重新读取工作台数据', '<span id="syncStatus" role="status">' + esc(plugin.syncLabel()) + '</span>')}
- <p>待办、阅读记录、排序和外观保存在 <code>${esc(plugin.dataFile())}</code>。${mobile ? '请在知识库 Git 中拉取或提交并推送，工作台将自动重读。' : fast ? '同步到 ' + esc(plugin.target()) + '，编辑待办后约 20 秒尝试提交，前台每 5 分钟检查一次。' : '跟随知识库的常规同步。请先确认私有仓库已跟踪这个文件。'}</p>
+ ${mobile ? '<p>当前库 · ' + esc(app.vault.getName()) + '　工作台 ' + esc(plugin.manifest.version) + '</p>' : ''}
+ <p>待办、阅读记录、排序和外观保存在 <code style="overflow-wrap:anywhere">${esc(plugin.dataFile())}</code>。${mobile ? '返回前台时会重新读取本地文件。使用单向镜像时，手机改动会在下次同步时被覆盖。' : fast ? '同步到 ' + esc(plugin.target()) + '，编辑待办后约 20 秒尝试提交，前台每 5 分钟检查一次。' : '跟随知识库的常规同步。请先确认私有仓库已跟踪这个文件。'}</p>
  ${mobile || !plugin.get('usage', false) ? '' : option('data-action="summary-sync"', 'pulse', '随库保存 Codex 用量摘要', plugin.get('shareSummary', false) ? '已开启' : '已关闭')}
  ${summary ? '<p>Codex 摘要 · ' + esc(cnTime(summary.latest)) + ' · 今日 ' + esc(compactNum(summary.days[isoDay(new Date())] || 0)) + ' Tokens</p>' : ''}`;
   }
@@ -3311,6 +3388,7 @@ function mount(window, document, data, plugin, desk) {
   }
 
   function navigate(key) {
+    if (mobile && ['home', 'projects', 'settings'].includes(key)) void plugin.onExternalSettingsChange();
     cancelPick();
     resetLight();
     hideTip();
@@ -3545,9 +3623,13 @@ function mount(window, document, data, plugin, desk) {
       case 'sync-now':
         if (plugin.target()) plugin.syncNow(true);
         else
-          plugin.onExternalSettingsChange()?.then(() => {
-            settings();
-            toast(plugin.blocked ? '请检查工作台数据' : '已重读本地数据');
+          Promise.resolve(plugin.onExternalSettingsChange()).then(() => {
+            if (page === 'settings') settings();
+            toast(
+              plugin.blocked || plugin.readUnavailable
+                ? '请检查工作台数据文件'
+                : '已从知识库重读 ' + readTodos().length + ' 条待办',
+            );
           });
         break;
       case 'summary-sync': {
@@ -3979,6 +4061,7 @@ function mount(window, document, data, plugin, desk) {
         renderReading();
         monitor();
       } else if (page === 'projects') overview(true);
+      else if (page === 'settings') settings();
     },
     get galaxyView() {
       return galaxy?.view;

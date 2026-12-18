@@ -69,6 +69,12 @@
 
 **隐私**　Codex 本机读取与「随库保存 Codex 用量摘要」默认关闭，按设备设置。开启摘要后，保存最近的每日 Token 总数、额度窗口与更新时间，同一天采用较新快照，桌面定时采样会限制写入频率。已有摘要仍在库中。会话日志、凭据和设备授权不会写入此文件。请勿公开知识库中的 `data.json` 或直接分享使用过的插件目录，分享插件请使用 Releases 的原始安装包。
 
+### 手机通过外部工具镜像
+
+如果同步工具通过解压或整库替换来更新手机，请先备份手机独有的改动，关闭 Obsidian，再同步。确认源快照包含当前配置目录和 `data.json`，完成后重新打开目标库。工作台会在启动、回到前台和进入待办总览时从磁盘读取，镜像目录短暂不可用时保留已有显示，恢复后重读。
+
+在「设置中心 → 数据与同步」可以核对当前库、插件版本、文件路径和待办数。点击「重新读取工作台数据」读取的是当前库的文件。单向镜像不会上传手机上的改动，离线 ZIP 也不会自行获取更新。
+
 ## 开发与发布
 
 构建使用 Node.js 20 及以上版本和 npm，打包另需 Python 3.9 及以上版本。无需安装第三方构建依赖。
@@ -82,6 +88,6 @@ npm run package
 - `src/plugin.js` 包含插件入口、索引、视图和交互。`src/view.html` 与 `src/workbench.css` 提供界面。
 - 构建将页面内嵌到 `dist/zackie-workbench/main.js`，同时复制 `manifest.json`。可将生成的整个文件夹放入测试库的插件目录。
 - `npm test` 验证空库启动、目录和标签识别、已有数据、并发更新保护和临时 Git 仓库中的双端同步。`npm run package` 会先运行测试，再将两个程序文件打入 ZIP。
-- 发布前同步更新 `package.json`、`manifest.json`、`versions.json` 和 `RELEASE.md`。推送与版本号一致的标签，例如 `1.8.1`。标签不加 `v` 前缀。[发布工作流](.github/workflows/release.yml)会构建、测试并核对上传的文件。
+- 发布前同步更新 `package.json`、`manifest.json`、`versions.json` 和 `RELEASE.md`。推送与版本号一致的标签，例如 `1.8.2`。标签不加 `v` 前缀。[发布工作流](.github/workflows/release.yml)会构建、测试并核对上传的文件。
 
 发布文件布局参考 [Obsidian 官方示例插件](https://github.com/obsidianmd/obsidian-sample-plugin#releasing-new-releases)。

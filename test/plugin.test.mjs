@@ -8,8 +8,10 @@ const source = read('main.js');
 const manifest = JSON.parse(read('manifest.json'));
 
 // Exercise the shipped CommonJS module. No filesystem, network or real vault is exposed to it.
-async function start({mobile = false, files = [], initial = null} = {}) {
+async function start({mobile = false, files = [], initial = null, mounted = true, cached} = {}) {
   const noop = () => {};
+  const host = new EventTarget();
+  Object.assign(host,{document:new EventTarget(),setInterval:noop,setTimeout:noop});
   const module = {};
   const notices = [];
   const disk = { data: structuredClone(initial), writes: 0 };
@@ -23,7 +25,14 @@ async function start({mobile = false, files = [], initial = null} = {}) {
       getMarkdownFiles: () => files.slice(),
       getFileByPath: path => files.find(f => f.path === path),
       cachedRead: async file => file.text,
-      adapter: { exists: async () => disk.data !== null }
+      adapter: {
+        exists: async path => path.endsWith('/manifest.json') ? mounted : disk.data !== null,
+        read: async path => {
+          assert.equal(path,'config/plugins/zackie-workbench/data.json');
+          if(disk.data===null) throw Error('File unavailable');
+          return JSON.stringify(disk.data);
+        }
+      }
     },
     metadataCache: {
       on: noop, resolvedLinks: {},
@@ -46,7 +55,7 @@ async function start({mobile = false, files = [], initial = null} = {}) {
       registerObsidianProtocolHandler() {}
       addCommand() {}
       addRibbonIcon() {return {style:{setProperty:noop},classList:{add:noop}};}
-      async loadData(){return structuredClone(disk.data);}
+      async loadData(){return structuredClone(cached??disk.data);}
       async saveData(data){disk.data=structuredClone(data);disk.writes++;}
     },
     ItemView: class {
@@ -58,14 +67,14 @@ async function start({mobile = false, files = [], initial = null} = {}) {
     }
   };
   runInNewContext(source, {
-    module, window:{setInterval:noop}, clearTimeout:noop,
+    module, window:host, clearTimeout:noop,
     require: id => {assert.equal(id,'obsidian');return api;}
   },{filename:'main.js'});
   const plugin = new module.exports();
   await plugin.onload();
   const view = createView({});
   await view.onOpen();
-  return {plugin, view, frame, disk, notices};
+  return {plugin, view, frame, disk, notices, host};
 }
 
 for (const mobile of [false, true]) {
@@ -157,4 +166,79 @@ test('Only numeric usage aggregates travel with the vault, device permissions st
  await plugin.saving;
  assert.deepEqual(disk.data.usageSummary,{latest,days:{'2026-01-01':42},limits:{primary:window}});
  assert.ok(!('shareSummary' in disk.data)&&!('gitTarget' in disk.data));
+});
+
+const snapshot = count => ({
+  schema: 1,
+  personalTodos: Array.from({length: count}, (_, i) => ({id:'t'+i, name:'Task '+i})),
+  events: []
+});
+
+test('Mobile reads the actual mirrored file at launch and on resume, even with a stale plugin cache', async()=>{
+  const {plugin, disk, host, notices} = await start({mobile:true, initial:snapshot(5), cached:snapshot(3)});
+  assert.equal(plugin.shared.personalTodos.length,5);
+  assert.equal(plugin.dataFile(),'config/plugins/zackie-workbench/data.json');
+  let restored=0;
+  plugin.app.workspace.getLeavesOfType=()=>[{view:{ui:{restore(){restored++}}}}];
+  disk.data.personalTodos[4].name='Revised';
+  host.document.dispatchEvent(new Event('resume'));
+  await plugin.saving;
+  assert.equal(plugin.shared.personalTodos[4].name,'Revised');
+  disk.data=snapshot(3);
+  host.dispatchEvent(new Event('focus'));
+  await plugin.saving;
+  assert.equal(plugin.shared.personalTodos.length,3);
+  disk.data=snapshot(5);
+  host.document.dispatchEvent(new Event('visibilitychange'));
+  await plugin.saving;
+  assert.equal(plugin.shared.personalTodos.length,5);
+  assert.equal(restored,3);
+  assert.equal(disk.writes,0);
+  assert.deepEqual(notices,[]);
+});
+
+test('A directory switch or incomplete mirror never reseeds or overwrites the file',async()=>{
+  const {plugin,disk,host}=await start({mobile:true,initial:snapshot(3)});
+  disk.data=null;
+  host.dispatchEvent(new Event('pageshow'));
+  await plugin.saving;
+  assert.equal(plugin.readUnavailable,true);
+  assert.equal(plugin.shared.personalTodos.length,3);
+  assert.equal(plugin.put('personalTodos',[]),false);
+  disk.data={schema:1};
+  await plugin.onExternalSettingsChange();
+  assert.equal(plugin.readUnavailable,true);
+  disk.data=snapshot(5);
+  await plugin.onExternalSettingsChange();
+  assert.equal(plugin.readUnavailable,false);
+  assert.equal(plugin.shared.personalTodos.length,5);
+  assert.equal(disk.writes,0);
+});
+
+test('Mobile cold start during a missing mount recovers on the next check', async()=>{
+  const {plugin,disk}=await start({mobile:true,mounted:false,cached:snapshot(3)});
+  assert.equal(plugin.readUnavailable,true);
+  assert.equal(disk.writes,0);
+  disk.data=snapshot(5);
+  await plugin.onExternalSettingsChange();
+  assert.equal(plugin.shared.personalTodos.length,5);
+  assert.equal(disk.writes,0);
+});
+
+test('Mobile write guard reads the replaced file before recording a visit', async()=>{
+  const {plugin,disk}=await start({mobile:true,initial:snapshot(3),cached:snapshot(3)});
+  disk.data=snapshot(5);
+  plugin.record('Notes.md');
+  await plugin.saving;
+  assert.equal(disk.data.personalTodos.length,5);
+  assert.equal(plugin.shared.personalTodos.length,5);
+  assert.equal(disk.data.events.length,1);
+  disk.data.personalTodos[0].name='Remote edit';
+  const local=snapshot(5);
+  local.personalTodos[0].name='Phone edit';
+  plugin.put('personalTodos',local.personalTodos);
+  await plugin.saving;
+  await plugin.onExternalSettingsChange();
+  assert.equal(plugin.blocked,true);
+  assert.equal(disk.data.personalTodos[0].name,'Remote edit');
 });
