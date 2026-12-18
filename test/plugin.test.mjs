@@ -115,3 +115,46 @@ test('An existing data file is retained and concurrent updates are not overwritt
   assert.equal(notices.length,1);
   assert.equal(plugin.put('pause',true),false);
 });
+
+test('Queued saves reconcile independent vault changes by task ID and visit', async()=>{
+ const base={id:'base',name:'One'};
+ const {plugin,disk,notices}=await start({initial:{schema:1,personalTodos:[base],events:[]}});
+ const time=Date.now();
+ disk.data.personalTodos.push({id:'remote',name:'Two'});
+ disk.data.events.push({path:'Remote.md',time:time-2000});
+ const pending=plugin.onExternalSettingsChange();
+ plugin.put('personalTodos',[{id:'local',name:'Three'}]);
+ plugin.record('Local.md');
+ plugin.put('accent','violet');
+ await pending;
+ await plugin.saving;
+ assert.deepEqual(disk.data.personalTodos.map(t=>t.id).sort(),['local','remote']);
+ assert.deepEqual(disk.data.events.map(e=>e.path),['Local.md','Remote.md']);
+ assert.equal(plugin.shared.accent,'violet');
+ assert.deepEqual(notices,[]);
+ disk.data.personalTodos[0].name='Updated';
+ await plugin.onExternalSettingsChange();
+ assert.equal(plugin.shared.personalTodos[0].name,'Updated');
+});
+
+test('A concurrent edit to the same task stops the write', async()=>{
+ const {plugin,disk,notices}=await start({initial:{schema:1,personalTodos:[{id:'a',name:'Old'}],events:[]}});
+ disk.data.personalTodos[0].name='Theirs';
+ plugin.put('personalTodos',[{id:'a',name:'Mine'}]);
+ await plugin.saving;
+ assert.equal(disk.data.personalTodos[0].name,'Theirs');
+ assert.equal(plugin.blocked,true);
+ assert.equal(notices.length,1);
+});
+
+test('Only numeric usage aggregates travel with the vault, device permissions stay local', async()=>{
+ const {plugin,disk}=await start();
+ assert.equal(plugin.target(),'');
+ const window={window_minutes:300,resets_at:12345,used_percent:8};
+ const latest=Date.now();
+ plugin.put('usageSummary',{latest,days:{'2026-01-01':42,unknown:4},source:'private',
+  limits:{primary:{...window,extra:'private'},other:'private'}});
+ await plugin.saving;
+ assert.deepEqual(disk.data.usageSummary,{latest,days:{'2026-01-01':42},limits:{primary:window}});
+ assert.ok(!('shareSummary' in disk.data)&&!('gitTarget' in disk.data));
+});

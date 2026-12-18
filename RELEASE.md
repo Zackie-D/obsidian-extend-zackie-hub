@@ -1,12 +1,9 @@
-**首次独立发布**，适用于 Obsidian 1.8.0 及以上版本，支持桌面、手机和折叠屏。
+**工作台 1.8.1 · 跨设备数据同步**
 
-- 在待办看板上分配执行人和优先级，按时间线跟进进度。
-- 点击立体文件夹进入双栏阅读，窄屏可按需展开目录。
-- 直接从当前库读取文档，按标签或文件夹收集待读笔记。
-- 支持两种外观、八种主题色和近 26 周阅读记录。
+- 设置中心显示待办存储位置和同步状态，拉取后自动重读。保留已保存的待办、阅读记录和偏好。
+- 桌面支持按设备开启工作台快速同步，复用 Obsidian Git。只处理已跟踪的工作台数据文件。涉及其他提交或冲突时提示手动处理。
+- 可选保存 Codex 每日用量和额度摘要。默认关闭，原始会话日志保留在设备上。
 
-**安装**请下载附件中的 `zackie-workbench-1.8.0.zip`，解压到当前库的 `.obsidian/plugins/`，然后在第三方插件设置中启用「Zackie 工作台」。GitHub 自动生成的 Source code 压缩包用于开发。
+**安装或升级**　下载 `zackie-workbench-1.8.1.zip`，停用旧插件并备份 `data.json`。将压缩包中的 `zackie-workbench` 放到 `.obsidian/plugins/`，升级时只替换 `main.js` 和 `manifest.json`。手机和折叠屏继续使用知识库自身的同步方式。
 
-**升级**请先停用旧版，备份并保留 `data.json`，只替换 `main.js` 和 `manifest.json`。旧版的 `view.html` 已经内嵌，无需另行安装。此版本优先适配通用目录结构，与同 ID 的定制版共用安装位置。
-
-[安装步骤、可选功能和数据说明](https://github.com/Zackie-D/obsidian-extend-zackie-hub#readme)
+[私有知识库同步步骤与隐私说明](https://github.com/Zackie-D/obsidian-extend-zackie-hub#通过私有知识库同步)

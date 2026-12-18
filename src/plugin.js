@@ -381,6 +381,10 @@ const defaults = {
   compact: false,
   pause: false,
   todoOrder: 'default',
+  heatMode: 0,
+  durationDays: 30,
+  showUsed: false,
+  usageSummary: null,
 };
 function workbenchData(input) {
   if (!input || input.schema !== 1 || !Array.isArray(input.personalTodos) || !Array.isArray(input.events))
@@ -391,6 +395,10 @@ function workbenchData(input) {
     if (typeof input[k] === 'boolean') s[k] = input[k];
   }
   if (['default', 'due', 'created'].includes(input.todoOrder)) s.todoOrder = input.todoOrder;
+  if ([1, 7, 30].includes(input.durationDays)) s.durationDays = input.durationDays;
+  if ([0, 1, 2].includes(input.heatMode)) s.heatMode = input.heatMode;
+  s.showUsed = input.showUsed === true;
+  s.usageSummary = cleanSummary(input.usageSummary);
   const fields = [
     'id',
     'created',
@@ -413,6 +421,8 @@ function workbenchData(input) {
       fields.filter((k) => ['number', 'string', 'boolean'].includes(typeof t[k])).map((k) => [k, t[k]]),
     );
   });
+  if (new Set(s.personalTodos.map((t) => t.id)).size !== s.personalTodos.length)
+    throw Error('Duplicate todo id');
   s.events = input.events
     .filter(
       (e) =>
@@ -427,10 +437,162 @@ function workbenchData(input) {
   return s;
 }
 
+// Incoming vault changes may arrive between a click and its queued save.
+// Keep independent edits, including deletions. Never guess which conflicting edit wins.
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function mergeData(base, local, remote) {
+  const choose = (a, b, c) => {
+    if (same(a, b)) return c;
+    if (same(a, c) || same(b, c)) return b;
+    throw Error('Concurrent edit');
+  };
+  const merged = {};
+  for (const key of Object.keys(defaults)) {
+    if (key === 'personalTodos') {
+      const [a, b, c] = [base, local, remote].map((s) => new Map(s.personalTodos.map((t) => [t.id, t])));
+      merged[key] = [...new Set([...b.keys(), ...c.keys()])]
+        .map((id) => choose(a.get(id), b.get(id), c.get(id)))
+        .filter(Boolean);
+    } else if (key === 'events' && !same(base.events, local.events) && !same(base.events, remote.events)) {
+      const visits = new Map([...local.events, ...remote.events].map((e) => [JSON.stringify(e), e]));
+      merged.events = [...visits.values()]
+        .filter((e) => Date.now() - e.time < 183 * 86400000)
+        .sort((a, b) => b.time - a.time)
+        .slice(0, 5000);
+    } else if (key === 'usageSummary') {
+      merged[key] = newerSummary(local[key], remote[key]);
+    } else merged[key] = choose(base[key], local[key], remote[key]);
+  }
+  return workbenchData(merged);
+}
+
+// Only numeric totals and reset windows can cross the device boundary.
+function cleanSummary(value) {
+  if (!Number.isSafeInteger(value?.latest) || value.latest <= 0 || !value.days) return null;
+  const days = {},
+    limits = {};
+  for (const [day, n] of Object.entries(value.days).sort().slice(-183)) {
+    if (/^\d{4}-\d\d-\d\d$/.test(day) && Number.isSafeInteger(n) && n >= 0) days[day] = n;
+  }
+  for (const key of ['primary', 'secondary']) {
+    const l = value.limits?.[key];
+    if (!l) continue;
+    const { used_percent, window_minutes, resets_at } = l;
+    if ([used_percent, window_minutes, resets_at].every(Number.isFinite))
+      limits[key] = { used_percent, window_minutes, resets_at };
+  }
+  return { latest: value.latest, days, limits };
+}
+function newerSummary(a, b) {
+  if (!a || !b) return a || b || null;
+  const [old, current] = a.latest > b.latest ? [b, a] : [a, b];
+  return cleanSummary({ ...current, days: { ...old.days, ...current.days } });
+}
+
+const DEFAULT_TARGET = '';
+function githubTarget(url, branch) {
+  const m =
+    /^(?:git@github\.com:|https:\/\/github\.com\/|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?$/i.exec(
+      url,
+    );
+  if (!m || m[1].toLowerCase() === 'zackie-d/obsidian-extend-zackie-hub') return '';
+  return m[1].toLowerCase() + '@' + branch;
+}
+function gitCheck(ok, message = '请检查 Git 仓库和上游分支') {
+  if (!ok) throw new SyncWarning(message);
+}
+class SyncWarning extends Error {}
+async function vaultTarget(git, file) {
+  // Bind to one tracked file, branch and destination. Re-check on every run.
+  gitCheck(/^[\w.-]+\/plugins\/zackie-workbench\/data\.json$/.test(file) && !file.startsWith('..'));
+  gitCheck(!(await git('rev-parse', '--show-prefix')));
+  const branch = await git('branch', '--show-current');
+  gitCheck(/^[a-zA-Z0-9_][\w./-]*$/.test(branch));
+  const remote = await git('config', '--get', 'branch.' + branch + '.remote');
+  gitCheck(/^[\w][\w.-]*$/.test(remote));
+  const ref = 'refs/heads/' + branch;
+  gitCheck((await git('config', '--get', 'branch.' + branch + '.merge')) === ref);
+  const url = await git('remote', 'get-url', '--all', remote);
+  const target = githubTarget(url, branch);
+  gitCheck(
+    target && (await git('remote', 'get-url', '--push', '--all', remote)) === url,
+    '请检查知识库 GitHub 地址',
+  );
+  gitCheck((await git('ls-files', '--', file)) === file, '请先在私有知识库中跟踪 data.json');
+  return { target, remote, ref };
+}
+
+async function syncFile(git, file, expected, active, prepare = () => {}) {
+  const { target, remote, ref } = await vaultTarget(git, file);
+  gitCheck(target === expected, '仓库或分支已变更，请重新确认同步目标');
+  const pending = '请先用 Git 完成知识库同步';
+  const onlyData = (paths) => paths.split('\n').every((p) => !p || p === file);
+  const safeTree = async () => {
+    gitCheck(active(), '本机同步已暂停');
+    gitCheck(!(await git('ls-files', '--unmerged')), '请先处理 Git 冲突');
+    gitCheck(!(await git('diff', '--cached', '--name-only', '--', file)), '工作台数据已暂存，请先完成提交');
+    gitCheck(
+      await git('ls-files', '--stage', '--', file).then((s) => s.startsWith('100644 ')),
+      '请检查数据文件类型',
+    );
+  };
+  await safeTree();
+  const tip = async () => (await git('ls-remote', '--exit-code', '--heads', remote, ref)).split(/\s/)[0];
+  const upstream = await tip();
+  gitCheck(/^[a-f0-9]{40,64}$/.test(upstream));
+  const head = () => git('rev-parse', 'HEAD');
+  const start = await head();
+  const dirty = async () => !!(await git('diff', '--name-only', '--', file));
+  const checkCommit = async (id) => {
+    const obj = JSON.parse(await git('show', id + ':' + file));
+    workbenchData(obj);
+  };
+  if (start !== upstream) {
+    await git('fetch', '--no-tags', '--no-recurse-submodules', remote, ref);
+    const counts = await git('rev-list', '--left-right', '--count', start + '...' + upstream);
+    const [ahead, behind] = counts.split(/\s+/).map(Number);
+    gitCheck(!(ahead && behind), pending);
+    if (behind) {
+      gitCheck(onlyData(await git('diff', '--no-renames', '--name-only', start, upstream)), pending);
+      gitCheck(!(await dirty()), '两端都改过工作台，请先用 Git 合并');
+      gitCheck((await git('ls-tree', upstream, '--', file)).startsWith('100644 '), pending);
+      await checkCommit(upstream);
+      await safeTree();
+      gitCheck((await head()) === start, pending);
+      await git('merge', '--ff-only', '--no-edit', '--no-autostash', upstream);
+      return;
+    }
+  }
+  // A push must never publish other pending commits, even if a retry is needed.
+  const ensureScoped = async (id) => {
+    const span = upstream + '..' + id;
+    gitCheck(!(await git('rev-list', '--merges', span)), pending);
+    const changes = await git('log', '--format=', '--no-renames', '--name-only', span);
+    gitCheck(changes && onlyData(changes), pending);
+  };
+  if (start !== upstream) await ensureScoped(start);
+  await prepare();
+  if (await dirty()) {
+    await safeTree();
+    gitCheck((await head()) === start, pending);
+    await git('commit', '--only', '-m', 'Sync workbench data', '--', file);
+  }
+  const next = await head();
+  if (upstream !== next) {
+    await ensureScoped(next);
+    await checkCommit(next);
+    gitCheck(active() && (await vaultTarget(git, file)).target === expected, '本机同步已暂停');
+    await git('push', '--no-follow-tags', '--recurse-submodules=no', remote, next + ':' + ref);
+    gitCheck((await tip()) === next, '远端有新变化，等待复核');
+  }
+  gitCheck(!(await dirty()), '有新修改，等待下次同步');
+}
+
 module.exports = class Workbench extends Plugin {
   async onload() {
     this.prefix = VIEW + ':shared:' + (this.app.appId || this.app.vault.getName()) + ':';
     await this.initStore();
+    this.startSync();
     addIcon(
       CRYSTAL,
       '<g stroke="currentColor" fill="none" stroke-width="6.6" stroke-linecap="round" stroke-linejoin="round">' +
@@ -449,6 +611,7 @@ module.exports = class Workbench extends Plugin {
       name: '刷新工作台',
       callback: async () => {
         const leaf = await this.open();
+        await this.onExternalSettingsChange();
         await leaf.view.refresh();
       },
     });
@@ -486,6 +649,114 @@ module.exports = class Workbench extends Plugin {
       }, 120000),
     );
   }
+
+  dataFile() {
+    return this.manifest.dir + '/data.json';
+  }
+  target() {
+    if (mobile || !this.app.plugins) return '';
+    try {
+      return localStorage.getItem(this.prefix + 'gitTarget') ?? DEFAULT_TARGET;
+    } catch {
+      return '';
+    }
+  }
+  syncLabel() {
+    if (this.blocked) return '请检查数据冲突';
+    if (mobile) return '跟随知识库 Git';
+    if (!this.target()) return '未开启快速同步';
+    return this.syncState || '等待检查';
+  }
+  status(message) {
+    this.syncState = message;
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW)) leaf.view.ui?.syncChanged?.();
+  }
+  scheduleSync(delay = 20000) {
+    if (this.gone || this.blocked || !this.target()) return;
+    clearTimeout(this.syncTimer);
+    this.status('等待同步');
+    this.syncTimer = window.setTimeout(() => this.syncNow(), delay);
+  }
+  startSync() {
+    this.addCommand({ id: 'sync-data', name: '同步工作台数据', callback: () => this.syncNow(true) });
+    this.registerInterval(
+      window.setInterval(() => {
+        if (!this.gone && !window.document?.hidden) this.onExternalSettingsChange();
+      }, 15000),
+    );
+    if (mobile) return;
+    this.registerInterval(
+      window.setInterval(() => {
+        if (this.target() && !this.gone && !window.document?.hidden) this.syncNow();
+      }, 300000),
+    );
+    this.app.workspace.onLayoutReady(() => this.scheduleSync(8000));
+  }
+  gitClient() {
+    const g = this.app.plugins?.plugins?.['obsidian-git'];
+    gitCheck(g?.gitManager?.git?.raw && g.promiseQueue?.addTask, '需要桌面版 Obsidian Git');
+    const git = async (...args) => (await g.gitManager.git.raw(args)).trim();
+    return { g, git };
+  }
+  async syncNow(manual = false) {
+    if (this.gone || this.syncing) return;
+    clearTimeout(this.syncTimer);
+    this.syncing = true;
+    try {
+      await this.onExternalSettingsChange();
+      gitCheck(!this.blocked, '请先解决工作台数据冲突');
+      const expected = this.target();
+      gitCheck(expected, mobile ? '已重读本地数据，收发请使用知识库 Git' : '请先在设置中心开启快速同步');
+      const { g, git } = this.gitClient();
+      this.status('正在同步…');
+      await new Promise((resolve, reject) =>
+        g.promiseQueue.addTask(async () => {
+          try {
+            const active = () =>
+              !this.gone &&
+              !this.blocked &&
+              this.target() === expected &&
+              !g.localStorage?.getPausedAutomatics?.() &&
+              !g.localStorage?.getConflict?.() &&
+              !g.settings?.disablePush;
+            gitCheck(active(), '请检查 Git 暂停、冲突或推送设置');
+            await this.saving;
+            await syncFile(git, this.dataFile(), expected, active, async () => {
+              // A background sample must not turn a clean checkout into a pull conflict.
+              if (this.pendingSummary && active()) {
+                const value = newerSummary(this.get('usageSummary'), this.pendingSummary);
+                this.pendingSummary = null;
+                if (!same(this.get('usageSummary'), value)) this.put('usageSummary', value);
+              }
+              await this.saving;
+            });
+            resolve();
+          } catch (e) {
+            reject(e);
+          }
+        }),
+      );
+      await this.onExternalSettingsChange();
+      gitCheck(!this.blocked, '请检查工作台数据冲突');
+      this.status('已同步 · ' + new Date().toTimeString().slice(0, 5));
+      this.lastWarning = '';
+      if (this.pendingSummary) this.scheduleSync();
+      if (manual) new Notice('工作台数据已与知识库 GitHub 核对');
+    } catch (e) {
+      const message = e instanceof SyncWarning ? e.message : '同步未完成，请检查 Git 连接';
+      this.status(message);
+      if (!this.gone && (manual || (!mobile && this.target() && this.lastWarning !== message)))
+        new Notice('工作台 · ' + message, 7500);
+      this.lastWarning = message;
+    } finally {
+      this.syncing = false;
+    }
+  }
+  refreshViews() {
+    this.tintRibbon();
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW)) leaf.view.ui?.restore();
+  }
+
   tintRibbon() {
     this.ribbon?.style.setProperty('color', accents[this.get('accent')][2], 'important');
   }
@@ -512,7 +783,7 @@ module.exports = class Workbench extends Plugin {
     new Notice(message, 12000);
   }
   get(key, fallback) {
-    if (key === 'usage') {
+    if (key === 'usage' || key === 'shareSummary') {
       try {
         return JSON.parse(localStorage.getItem(this.prefix + key)) ?? fallback;
       } catch {
@@ -522,7 +793,8 @@ module.exports = class Workbench extends Plugin {
     return this.shared[key] ?? fallback;
   }
   put(key, value) {
-    if (key === 'usage') {
+    if (key === 'usage' || key === 'shareSummary') {
+      if (!value) this.pendingSummary = null;
       try {
         localStorage.setItem(this.prefix + key, JSON.stringify(value));
         return true;
@@ -532,17 +804,23 @@ module.exports = class Workbench extends Plugin {
     }
     if (this.blocked || key === 'schema' || !Object.hasOwn(defaults, key)) return false;
     if (this.shared[key] === value) return true;
-    const next = workbenchData({ ...this.shared, [key]: value });
+    const before = this.shared,
+      next = workbenchData({ ...before, [key]: value });
     this.shared = next;
     // Serialize writes. A pull or an unresolved Git conflict must not be
     // overwritten by an event from a tab that still has the previous state.
     this.saving = this.saving
       .then(async () => {
         if (this.blocked) return;
-        const disk = JSON.stringify(workbenchData(await this.loadData()));
-        if (disk !== this.persisted) throw Error('Concurrent change');
-        await this.saveData(next);
-        this.persisted = JSON.stringify(next);
+        const disk = workbenchData(await this.loadData());
+        const merged = same(before, disk) ? next : mergeData(before, next, disk);
+        if (!same(merged, disk)) await this.saveData(merged);
+        this.persisted = JSON.stringify(merged);
+        if (this.shared === next && !same(merged, next)) {
+          this.shared = merged;
+          this.refreshViews();
+        }
+        if (key !== 'usageSummary') this.scheduleSync();
       })
       .catch(() => {
         let saved = false;
@@ -566,11 +844,11 @@ module.exports = class Workbench extends Plugin {
         const next = workbenchData(await this.loadData()),
           json = JSON.stringify(next);
         if (json === this.persisted) return;
-        if (JSON.stringify(this.shared) !== this.persisted) throw Error('Pending changes');
+        // A later queued write will reconcile the disk state against its own baseline.
+        if (JSON.stringify(this.shared) !== this.persisted) return;
         this.shared = next;
         this.persisted = json;
-        this.tintRibbon();
-        for (const leaf of this.app.workspace.getLeavesOfType(VIEW)) leaf.view.ui?.restore();
+        this.refreshViews();
       })
       .catch(() => this.blockStore('工作台数据存在冲突，已暂停写入。请检查 data.json 后重新加载插件。'));
     return this.saving;
@@ -610,6 +888,7 @@ module.exports = class Workbench extends Plugin {
     }
   }
   onunload() {
+    clearTimeout(this.syncTimer);
     clearTimeout(this.update);
     this.gone = true;
     usageFiles.clear();
@@ -2307,7 +2586,7 @@ function mount(window, document, data, plugin, desk) {
     const extra = kind === 'heat' && heatMode === 2 ? describe('图内累计', v) : '';
     show(
       'Token 用量 · ' + key,
-      `<dl class="props">${describe('当天', usage.days[key])}${describe('截至当日 7 天', totalFor(n, 7))}${describe('截至当日 30 天', totalFor(n, 30))}${extra}</dl><p>来自本机 Codex 会话的用量记录，按本地日期汇总。</p>`,
+      `<dl class="props">${describe('当天', usage.days[key])}${describe('截至当日 7 天', totalFor(n, 7))}${describe('截至当日 30 天', totalFor(n, 30))}${extra}</dl><p>来自 Codex 会话的用量记录，按本地日期汇总。</p>`,
     );
   }
   function hideTip() {
@@ -2394,6 +2673,7 @@ function mount(window, document, data, plugin, desk) {
       return;
     }
     showUsed = !showUsed;
+    plugin.put('showUsed', showUsed);
     paintQuota();
   }
   function paintQuota(from = Number($('#percent')?.textContent) || 0) {
@@ -2445,6 +2725,24 @@ function mount(window, document, data, plugin, desk) {
       const value = await meterData();
       if (closedView || !plugin.get('usage', false)) return;
       usage = value;
+      if (plugin.get('shareSummary', false)) {
+        const saved = plugin.get('usageSummary');
+        const fresh = cleanSummary(value),
+          summary = newerSummary(saved, fresh);
+        if (summary) {
+          usage = { ...summary, partial: value.partial };
+          // Don't write a new file for every token poll.
+          if (
+            fresh &&
+            !same(saved, summary) &&
+            (manual || !saved || summary.latest - saved.latest >= 1800000)
+          ) {
+            if (plugin.target()) plugin.pendingSummary = summary;
+            else plugin.put('usageSummary', summary);
+            if (page === 'settings') settings();
+          }
+        }
+      }
       if (manual) toast(value.partial ? '已载入可用的本机记录' : '本机用量已刷新');
     } catch {
       if (!closedView) toast('本机用量读取失败');
@@ -2851,6 +3149,37 @@ function mount(window, document, data, plugin, desk) {
           .join(''),
     );
   }
+
+  async function configureSync() {
+    if (mobile) return;
+    try {
+      if (plugin.target()) {
+        localStorage.setItem(plugin.prefix + 'gitTarget', '');
+        clearTimeout(plugin.syncTimer);
+        plugin.status('');
+        settings();
+        return;
+      }
+      const { git } = plugin.gitClient();
+      const { target } = await vaultTarget(git, plugin.dataFile());
+      show(
+        '开启工作台快速同步',
+        `<p>请确认 <b>${esc(target)}</b> 是你的私有知识库。此设备会自动提交并推送工作台的 data.json，包含待办、阅读路径和外观偏好。远端只改动该文件时可自动拉取。其他笔记仍按原计划同步。</p>${option('data-action="bind-sync" data-repo="' + esc(target) + '"', 'refresh', '确认并开启')}`,
+      );
+    } catch (e) {
+      toast(e instanceof SyncWarning ? e.message : '请先配置知识库的 Git 远端和上游分支');
+    }
+  }
+  function syncOptions() {
+    const fast = !!plugin.target();
+    const summary = plugin.get('usageSummary');
+    return `${mobile ? '' : option('data-action="fast-sync"', 'git-branch', '仅工作台快速同步', fast ? '已开启' : '已关闭')}
+ ${option('data-action="sync-now"', 'refresh', fast ? '立即同步工作台' : '重新读取工作台数据', '<span id="syncStatus" role="status">' + esc(plugin.syncLabel()) + '</span>')}
+ <p>待办、阅读记录、排序和外观保存在 <code>${esc(plugin.dataFile())}</code>。${mobile ? '请在知识库 Git 中拉取或提交并推送，工作台将自动重读。' : fast ? '同步到 ' + esc(plugin.target()) + '，编辑待办后约 20 秒尝试提交，前台每 5 分钟检查一次。' : '跟随知识库的常规同步。请先确认私有仓库已跟踪这个文件。'}</p>
+ ${mobile || !plugin.get('usage', false) ? '' : option('data-action="summary-sync"', 'pulse', '随库保存 Codex 用量摘要', plugin.get('shareSummary', false) ? '已开启' : '已关闭')}
+ ${summary ? '<p>Codex 摘要 · ' + esc(cnTime(summary.latest)) + ' · 今日 ' + esc(compactNum(summary.days[isoDay(new Date())] || 0)) + ' Tokens</p>' : ''}`;
+  }
+
   function settings() {
     $('#page').innerHTML =
       `<section class="settings glass"><h2>外观</h2><div class="samples">${['黑晶玻璃', '冰晶玻璃'].map((n, i) => `<button data-skin="${i}" class="${light === !!i ? 'picked' : ''}"><div class="sample skin-${i}"><i></i><i></i><i></i><i></i></div>${n} ${light === !!i ? icon('check') : ''}</button>`).join('')}</div>
@@ -2861,8 +3190,8 @@ function mount(window, document, data, plugin, desk) {
  ${option('data-action="reload"', 'refresh', '刷新本地索引', docs.length + ' 篇 Markdown')}
  ${mobile ? '' : option('data-action="usage"', 'pulse', 'Codex 本机用量', plugin.get('usage', false) ? '已开启' : '已关闭')}
  <p>笔记以只读方式呈现。最近阅读结合 Obsidian 打开记录。阅读点阵最多保留 183 天、5,000 条访问记录，同篇连续一分钟内去重。</p>
- <p>待办、阅读记录和外观偏好保存在工作台插件的 data.json 中。分享插件时请勿附带此文件。${mobile ? '' : 'Codex 日志和用量开关仅保留在本机。'}</p>
- ${mobile ? '' : '<p>Codex 用量来自本机 sessions 的 token_count 事件，按会话累计增量估算，缺少日志的日期不补值。额度以最近有效记录为准，过期后等待新记录。</p>'}</section>`;
+ ${syncOptions()}
+ <p>Codex 本机读取权限按设备设置。用量摘要只包含每日总量、额度周期和更新时间，原始日志留在本机。分享安装包时请勿附带数据文件。</p></section>`;
   }
 
   let routeIndex = 0;
@@ -3198,9 +3527,42 @@ function mount(window, document, data, plugin, desk) {
           ['a:reload', '刷新工作台'],
         ]);
         break;
+      case 'fast-sync':
+        configureSync();
+        break;
+      case 'bind-sync': {
+        try {
+          localStorage.setItem(plugin.prefix + 'gitTarget', el.dataset.repo);
+        } catch {
+          toast('无法保存同步目标');
+          break;
+        }
+        modal.close();
+        settings();
+        plugin.syncNow(true);
+        break;
+      }
+      case 'sync-now':
+        if (plugin.target()) plugin.syncNow(true);
+        else
+          plugin.onExternalSettingsChange()?.then(() => {
+            settings();
+            toast(plugin.blocked ? '请检查工作台数据' : '已重读本地数据');
+          });
+        break;
+      case 'summary-sync': {
+        if (!plugin.put('shareSummary', !plugin.get('shareSummary', false))) {
+          toast('无法保存本机偏好');
+          break;
+        }
+        plugin.pendingSummary = null;
+        settings();
+        refreshUsage(true);
+        break;
+      }
       case 'reload':
         modal.close();
-        desk.refresh();
+        Promise.resolve(plugin.onExternalSettingsChange()).then(() => desk.refresh());
         break;
       case 'refresh':
         refreshUsage(true);
@@ -3350,6 +3712,7 @@ function mount(window, document, data, plugin, desk) {
     else if (d.duration === '1') inspectDay({ dataset: { datum: 0, kind: 'tokens' } });
     else if (d.duration) {
       durationDays = +d.duration;
+      plugin.put('durationDays', durationDays);
       updateChart();
     } else if (d.week != null) weeklyReading(Number(d.week));
     else if (d.datum != null && mobile && d.kind === 'read' && el.closest('#readingStats'))
@@ -3361,6 +3724,7 @@ function mount(window, document, data, plugin, desk) {
       lift(+d.folder);
     } else if (d.heat != null) {
       heatMode = +d.heat;
+      plugin.put('heatMode', heatMode);
       updateMatrix();
     } else if (d.zoom) {
       zoom = +d.zoom;
@@ -3580,6 +3944,11 @@ function mount(window, document, data, plugin, desk) {
     button.setAttribute('aria-label', button.title);
   }
   function applyPreferences() {
+    showUsed = plugin.get('showUsed', false);
+    heatMode = plugin.get('heatMode', 0);
+    durationDays = plugin.get('durationDays', 30);
+    if (plugin.get('usage', false) && plugin.get('shareSummary', false))
+      usage = newerSummary(plugin.get('usageSummary'), cleanSummary(usage)) || usage;
     pause = plugin.get('pause', false) || reduced.matches;
     todoOrder = plugin.get('todoOrder', 'default');
     setWide(!mobile && plugin.get('wide', false));
@@ -3596,6 +3965,10 @@ function mount(window, document, data, plugin, desk) {
         renderRecent();
         renderReading();
       }
+    },
+    syncChanged() {
+      const label = $('#syncStatus');
+      if (label) label.textContent = plugin.syncLabel();
     },
     restore() {
       applyPreferences();
