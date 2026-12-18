@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+
+const code = readFileSync(new URL('../dist/zackie-workbench/main.js', import.meta.url), 'utf8');
+const manifest = { dir: 'config/plugins/zackie-workbench' };
+const path = manifest.dir + '/planning.json';
+function device(disk = new Map()) {
+  const notices = [],
+    backup = new Map();
+  let scheduled = 0;
+  const api = {
+    Plugin: class {},
+    ItemView: class {},
+    Platform: { isMobile: true },
+    Notice: class {
+      constructor(msg) {
+        notices.push(msg);
+      }
+    },
+  };
+  const Store = runInNewContext(code + '\n;PlanningStore', {
+    module: {},
+    require: () => api,
+    localStorage: { setItem: (k, v) => backup.set(k, v) },
+  });
+  const adapter = {
+    exists: async (file) => file === manifest.dir + '/manifest.json' || disk.has(file),
+    read: async (file) => disk.get(file),
+    write: async (file, raw) => disk.set(file, raw),
+    process: async (file, transform) => disk.set(file, transform(disk.get(file))),
+  };
+  const plugin = {
+    app: { vault: { adapter } },
+    manifest,
+    saving: Promise.resolve(),
+    prefix: 'demo:',
+    scheduleSync() {
+      scheduled++;
+    },
+  };
+  const store = new Store(plugin);
+  return { plugin, disk, store, notices, backup, scheduled: () => scheduled };
+}
+
+const goal = { id: 'one', t: 0, title: 'Exhibition', a: 24010, b: 24014, memo: '' };
+async function seed(d) {
+  const { store, plugin } = d;
+  await store.reload();
+  assert.equal(d.disk.size, 0);
+  const next = structuredClone(store.value);
+  next.lines.push('Events');
+  next.goals.push(goal);
+  next.tasks.push({ ...goal, id: 'two', title: 'Invitations', b: 24011, parent: goal.id });
+  next.markers.push({ id: 'three', title: 'Opening', n: 24013, info: '' });
+  assert.ok(store.save(store.value, next));
+  await plugin.saving;
+  assert.equal(d.scheduled(), 1);
+  assert.deepEqual([...d.disk.keys()], [path]);
+}
+
+test('Planning starts empty, keeps its own file and sees a new mirror without overwriting it', async () => {
+  const d = device();
+  await seed(d);
+  const other = device(d.disk);
+  await other.store.reload();
+  assert.equal(other.store.value.tasks[0].parent, goal.id);
+  const next = structuredClone(other.store.value);
+  next.pitch = '40';
+  next.range = [24010, 24014];
+  next.tasks[0].b++;
+  other.store.save(other.store.value, next);
+  await other.plugin.saving;
+  await d.store.reload();
+  assert.deepEqual(structuredClone(d.store.value), next);
+  assert.equal(d.scheduled(), 1);
+  assert.equal(d.notices.length, 0);
+});
+
+test('Independent concurrent planning changes merge by ID, a collision preserves both versions', async () => {
+  const d = device();
+  await seed(d);
+  const write = async (local, remote) => {
+    const base = d.store.value;
+    d.disk.set(path, JSON.stringify(remote));
+    d.store.save(base, local);
+    await d.plugin.saving;
+    return JSON.parse(d.disk.get(path));
+  };
+  const local = structuredClone(d.store.value),
+    remote = structuredClone(local);
+  local.goals[0].title = 'Updated';
+  remote.markers[0].n++;
+  const merged = await write(local, remote);
+  assert.equal(merged.goals[0].title, 'Updated');
+  assert.equal(merged.markers[0].n, 24014);
+  local.goals[0].title = 'Local';
+  remote.goals[0].title = 'Remote';
+  const saved = await write(local, remote);
+  assert.equal(saved.goals[0].title, 'Remote');
+  assert.equal(d.store.conflict, true);
+  assert.equal(JSON.parse(d.backup.get('demo:planningRecovery')).goals[0].title, 'Local');
+  assert.equal(d.scheduled(), 2);
+});
+
+test('An incomplete mirror, missing file or orphaned task blocks planning writes until recovery', async () => {
+  const d = device();
+  await seed(d);
+  const raw = d.disk.get(path);
+  const orphan = JSON.parse(raw);
+  orphan.goals = [];
+  for (const bad of [null, '{', JSON.stringify(orphan)]) {
+    if (bad === null) d.disk.delete(path);
+    else d.disk.set(path, bad);
+    await d.store.reload();
+    assert.equal(d.store.unavailable, true);
+    assert.equal(d.store.value.goals.length, 1);
+    assert.equal(d.store.save(d.store.value, d.store.value), false);
+    assert.equal(d.disk.get(path) ?? null, bad);
+    d.disk.set(path, raw);
+    await d.store.reload();
+    assert.equal(d.store.unavailable, false);
+  }
+  assert.equal(d.scheduled(), 1);
+});

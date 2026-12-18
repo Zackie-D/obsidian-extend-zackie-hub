@@ -69,6 +69,25 @@ test('Quick sync isolates the tracked data file and only fast-forwards safe upda
   assert.equal(run(hub, 'log', '-1', '--name-only', '--format='), file);
   await sync(b);
   assert.equal(readFileSync(join(b, file), 'utf8'), readFileSync(join(a, file), 'utf8'));
+  // A new local plan stays private until the owner explicitly tracks it.
+  const plan = file.replace('data.json', 'planning.json');
+  const sample = {
+    schema: 1, lines: ['Exhibitions'], goals: [], tasks: [], markers: [], range: null, pitch: 'auto',
+  };
+  writeFileSync(join(b, plan), JSON.stringify(sample));
+  await sync(b);
+  assert.equal(run(hub, 'ls-tree', '--name-only', 'HEAD', '--', plan), '');
+  run(b, 'add', '--', plan);
+  run(b, 'commit', '-m', 'Track planning', '--', plan);
+  run(b, 'push');
+  run(a, 'pull', '--ff-only');
+  sample.markers.push({ id: 'a', title: 'Opening', n: 24010, info: '' });
+  writeFileSync(join(a, plan), JSON.stringify(sample));
+  await sync(a);
+  assert.equal(run(hub, 'log', '-1', '--name-only', '--format='), plan);
+  assert.equal(run(a, 'diff', '--cached', '--name-only'), 'Draft.md');
+  await sync(b);
+  assert.deepEqual(JSON.parse(readFileSync(join(b, plan), 'utf8')), sample);
   data(b, 'another edit');
   await sync(b);
   data(a, 'concurrent edit');

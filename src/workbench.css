@@ -9816,3 +9816,39 @@ html dialog .fl-doc .md p {
 .progress-circle circle[stroke-dasharray='0 100'] {
   visibility: hidden;
 }
+
+/* Dedicated controls use the existing workbench header and theme. */
+#app .head.planning-open :is(.new,.search:not(.plan-search),[data-action=alerts]){display:none}
+#app.sub:has(#planner){height:100dvh;min-height:0;row-gap:8px;overflow:hidden}
+#app.sub:has(#planner) #page{overflow:visible;min-width:0}
+#planner{height:100%;min-height:0;min-width:0;container-type:inline-size}
+#app .head .plan-search{display:flex;align-items:center;min-width:0;border-radius:40px;gap:8px;cursor:text}
+#app .head .plan-search input{color:var(--text);font:inherit;flex:1;min-width:0;width:100%;background:none;padding:0;border:0;outline:none;box-shadow:none}
+#app .head .plan-search:focus-within{outline:1px solid var(--ink)}
+#app .head .plan-review{border-radius:36px;height:40px;padding:0 16px;display:flex;align-items:center;gap:9px;font-weight:550;white-space:nowrap}
+#app .head .plan-review .ico:last-child{width:13px}
+#app .head .plan-review .ico:first-child{width:17px}
+#app .rail{overflow-y:auto;min-height:0;scrollbar-width:none}
+#app .rail>*{flex-shrink:0}
+@media(max-height:820px){
+ #app #rail #nav{margin-top:2rem;gap:.6rem}
+ #app #rail #nav .entry{height:4.4rem}
+}
+@media(max-width:880px){
+ #app .head .plan-review{justify-content:center;width:40px;padding:0}
+ #app .head .plan-review :is(span,.ico:last-child){display:none}
+}
+@media(max-width:820px){
+ #app .head .plan-search:not(:focus-within) :is(input,kbd){position:absolute;width:1px;opacity:0}
+ #app .head .plan-search{justify-content:center}
+ #app .head.planning-open:has(.plan-search:focus-within) .title{display:none}
+ #app .head.planning-open .plan-search:focus-within{flex:1;width:auto;padding:0 10px;gap:4px;min-height:38px}
+}
+@media(max-width:510px){
+ #app .head.planning-open:has(.plan-search:focus-within) :is(.actions,.pocket-brand){display:none}
+ #app .head.planning-open .actions{gap:4px}
+ #app.sub:has(#planner){padding-inline:10px}
+}
+@media(max-width:365px){
+ #app .head.planning-open .pocket-brand{display:none}
+}

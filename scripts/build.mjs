@@ -25,9 +25,11 @@ function inline(source, token, replacement) {
   return parts[0] + replacement + parts[1];
 }
 
-const html = inline(await read('src/view.html'), '/* @workbench-css */', await read('src/workbench.css'));
+const template = inline(await read('src/view.html'), '/* @workbench-css */', await read('src/workbench.css'));
+const html = inline(template, '/* @planning-css */', await read('src/planning.css'));
 assert.doesNotMatch(html, /<script\b/i);
-const bundle = inline(await read('src/plugin.js'), "require('./view.html')", JSON.stringify(html));
+const source = inline(await read('src/plugin.js'), '/* @planning */', await read('src/planning.js'));
+const bundle = inline(source, "require('./view.html')", JSON.stringify(html));
 new Script(bundle, { filename: 'main.js' });
 const output = new URL(`dist/${manifest.id}/`, root);
 await mkdir(output, { recursive: true });

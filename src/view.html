@@ -75,5 +75,18 @@
 <dialog class="glass" aria-labelledby="dialog-title"><header><h2 id="dialog-title"></h2><button class="bare" data-action="close" data-icon="x" aria-label="关闭"></button></header><div id="content"></div></dialog>
 <output aria-live="polite" id="toast"></output>
 
+<template id="plan-template">
+<style>/* @planning-css */</style>
+<div class="planner-root">
+ <main>
+  <p class="reading-plan">正在读取工作规划…</p>
+  <p id="plan-warning" role="alert" hidden></p>
+  <section id="tools" aria-label="规划工具"></section>
+  <section id="board" class="glass" aria-label="部门规划时间轴"></section>
+ </main>
+ <dialog id="details" aria-labelledby="caption"></dialog>
+ <div id="notice" role="status"></div>
+</div>
+</template>
 </body>
 </html>

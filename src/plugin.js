@@ -546,7 +546,7 @@ function gitCheck(ok, message = '请检查 Git 仓库和上游分支') {
 }
 class SyncWarning extends Error {}
 async function vaultTarget(git, file) {
-  // Bind to one tracked file, branch and destination. Re-check on every run.
+  // Bind to the tracked workbench data, branch and destination. Re-check on every run.
   gitCheck(/^[\w.-]+\/plugins\/zackie-workbench\/data\.json$/.test(file) && !file.startsWith('..'));
   gitCheck(!(await git('rev-parse', '--show-prefix')));
   const branch = await git('branch', '--show-current');
@@ -565,17 +565,27 @@ async function vaultTarget(git, file) {
   return { target, remote, ref };
 }
 
-async function syncFile(git, file, expected, active, prepare = () => {}) {
+async function syncFile(git, file, expected, active, prepare = () => {}, validatePlan = () => {}) {
   const { target, remote, ref } = await vaultTarget(git, file);
   gitCheck(target === expected, '仓库或分支已变更，请重新确认同步目标');
   const pending = '请先用 Git 完成知识库同步';
-  const onlyData = (paths) => paths.split('\n').every((p) => !p || p === file);
+  const plan = file.slice(0, -'data.json'.length) + 'planning.json';
+  const files = [file];
+  // Never start tracking a private file on the user's behalf.
+  if ((await git('ls-files', '--', plan)) === plan) files.push(plan);
+  const onlyData = (paths) => paths.split('\n').every((p) => !p || files.includes(p));
   const safeTree = async () => {
     gitCheck(active(), '本机同步已暂停');
     gitCheck(!(await git('ls-files', '--unmerged')), '请先处理 Git 冲突');
-    gitCheck(!(await git('diff', '--cached', '--name-only', '--', file)), '工作台数据已暂存，请先完成提交');
     gitCheck(
-      await git('ls-files', '--stage', '--', file).then((s) => s.startsWith('100644 ')),
+      !(await git('diff', '--cached', '--name-only', '--', ...files)),
+      '工作台数据已暂存，请先完成提交',
+    );
+    gitCheck(
+      await git('ls-files', '--stage', '--', ...files).then((s) => {
+        const rows = s.split('\n');
+        return rows.length === files.length && rows.every((line) => line.startsWith('100644 '));
+      }),
       '请检查数据文件类型',
     );
   };
@@ -585,10 +595,14 @@ async function syncFile(git, file, expected, active, prepare = () => {}) {
   gitCheck(/^[a-f0-9]{40,64}$/.test(upstream));
   const head = () => git('rev-parse', 'HEAD');
   const start = await head();
-  const dirty = async () => !!(await git('diff', '--name-only', '--', file));
+  const dirty = async () => !!(await git('diff', '--name-only', '--', ...files));
   const checkCommit = async (id) => {
-    const obj = JSON.parse(await git('show', id + ':' + file));
-    workbenchData(obj);
+    for (const path of files) {
+      gitCheck((await git('ls-tree', id, '--', path)).startsWith('100644 '), pending);
+      const obj = JSON.parse(await git('show', id + ':' + path));
+      if (path === file) workbenchData(obj);
+      else planningData(obj);
+    }
   };
   if (start !== upstream) {
     await git('fetch', '--no-tags', '--no-recurse-submodules', remote, ref);
@@ -598,7 +612,6 @@ async function syncFile(git, file, expected, active, prepare = () => {}) {
     if (behind) {
       gitCheck(onlyData(await git('diff', '--no-renames', '--name-only', start, upstream)), pending);
       gitCheck(!(await dirty()), '两端都改过工作台，请先用 Git 合并');
-      gitCheck((await git('ls-tree', upstream, '--', file)).startsWith('100644 '), pending);
       await checkCommit(upstream);
       await safeTree();
       gitCheck((await head()) === start, pending);
@@ -618,7 +631,9 @@ async function syncFile(git, file, expected, active, prepare = () => {}) {
   if (await dirty()) {
     await safeTree();
     gitCheck((await head()) === start, pending);
-    await git('commit', '--only', '-m', 'Sync workbench data', '--', file);
+    gitCheck(!(await git('diff', '--name-only', '--diff-filter=D', '--', ...files)), pending);
+    if (files.includes(plan)) await validatePlan();
+    await git('commit', '--only', '-m', 'Sync workbench data', '--', ...files);
   }
   const next = await head();
   if (upstream !== next) {
@@ -635,6 +650,7 @@ module.exports = class Workbench extends Plugin {
   async onload() {
     this.prefix = VIEW + ':shared:' + (this.app.appId || this.app.vault.getName()) + ':';
     await this.initStore();
+    this.plans = new PlanningStore(this);
     this.startSync();
     addIcon(
       CRYSTAL,
@@ -758,6 +774,7 @@ module.exports = class Workbench extends Plugin {
     try {
       await this.onExternalSettingsChange();
       gitCheck(!this.blocked, '请先解决工作台数据冲突');
+      gitCheck(!this.plans.conflict && !this.plans.unavailable, '请检查工作规划文件');
       const expected = this.target();
       if (mobile) {
         if (manual)
@@ -791,6 +808,8 @@ module.exports = class Workbench extends Plugin {
                 if (!same(this.get('usageSummary'), value)) this.put('usageSummary', value);
               }
               await this.saving;
+            }, async () => {
+              this.plans.parse(await this.app.vault.adapter.read(this.plans.path));
             });
             resolve();
           } catch (e) {
@@ -977,6 +996,7 @@ module.exports = class Workbench extends Plugin {
         this.refreshViews();
       })
       .catch(() => this.blockStore('工作台数据存在冲突，已暂停写入。请检查 data.json 后重新加载插件。'));
+    if (this.plans.listeners.size) return this.plans.reload();
     return this.saving;
   }
 
@@ -1035,10 +1055,12 @@ function mount(window, document, data, plugin, desk) {
     ['home', 'home', '工作台'],
     ['projects', 'list-checks', '待办总览'],
     ['library', 'folder', '工作文档'],
+    ['planning', 'chart-no-axes-gantt', '工作规划'],
     ['galaxy', 'orbit', '星系视图'],
     ['inbox', 'book-open', '待读清单'],
     ['settings', 'gear', '设置中心'],
   ];
+  let planner;
   let page = 'home',
     light = false;
   document.documentElement.classList.toggle('handheld', mobile);
@@ -3359,7 +3381,7 @@ function mount(window, document, data, plugin, desk) {
       const { target } = await vaultTarget(git, plugin.dataFile());
       show(
         '开启工作台快速同步',
-        `<p>请确认 <b>${esc(target)}</b> 是你的私有知识库。此设备会自动提交并推送工作台的 data.json，包含待办、阅读路径和外观偏好。远端只改动该文件时可自动拉取。其他笔记仍按原计划同步。</p>${option('data-action="bind-sync" data-repo="' + esc(target) + '"', 'refresh', '确认并开启')}`,
+        `<p>请确认 <b>${esc(target)}</b> 是你的私有知识库。此设备会自动提交并推送已跟踪的 data.json 和 planning.json，包含待办、阅读路径、外观偏好和工作规划。远端只改动这些文件时可自动拉取。其他笔记仍按原计划同步。</p>${option('data-action="bind-sync" data-repo="' + esc(target) + '"', 'refresh', '确认并开启')}`,
       );
     } catch (e) {
       toast(e instanceof SyncWarning ? e.message : '请先配置知识库的 Git 远端和上游分支');
@@ -3523,6 +3545,8 @@ function mount(window, document, data, plugin, desk) {
     modal.close();
     closePanel();
     hidePopup();
+    planner?.destroy();
+    planner = null;
     page = key;
     desk.lastPage = key;
     $('#app').classList.toggle('sub', page !== 'home');
@@ -3538,7 +3562,8 @@ function mount(window, document, data, plugin, desk) {
       monitor();
       paintDeck();
       if (dirty) desk.refresh(false);
-    } else ({ projects: overview, library, map: renderMap, galaxy: renderGalaxy, inbox, settings })[page]();
+    } else if (page === 'planning') planner = openPlanning(window, document, plugin, icon, hidePopup);
+    else ({ projects: overview, library, map: renderMap, galaxy: renderGalaxy, inbox, settings })[page]();
     window.scrollTo(0, 0);
   }
 
@@ -3558,6 +3583,7 @@ function mount(window, document, data, plugin, desk) {
     style.setProperty('--hue', hue);
     style.setProperty('--jewel', swatch);
     style.setProperty('--ink', light ? day : night);
+    planner?.theme();
     paletteButton.title = '选择主题色，当前为' + name;
     paletteButton.setAttribute('aria-label', paletteButton.title);
     $$('[data-accent]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.accent === id)));
@@ -3681,6 +3707,7 @@ function mount(window, document, data, plugin, desk) {
         break;
       case 'more-mobile': {
         const links = [
+          ['data-nav="planning"', 'chart-no-axes-gantt', '工作规划'],
           ['data-nav="galaxy"', 'orbit', '星系视图'],
           ['data-action="history"', 'clock', '最近阅读'],
           ['data-action="report"', 'book', data.report ? '周报' : '最近更新'],
@@ -3981,7 +4008,8 @@ function mount(window, document, data, plugin, desk) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       hidePopup();
-      search();
+      if (planner) planner.search();
+      else search();
     }
   });
   modal.addEventListener('close', () => {
@@ -4180,6 +4208,7 @@ function mount(window, document, data, plugin, desk) {
       return galaxy?.view;
     },
     destroy() {
+      planner?.destroy();
       cancelPick();
       disposeFolio?.();
       timelineResize.disconnect();
@@ -4223,3 +4252,5 @@ function mount(window, document, data, plugin, desk) {
     },
   };
 }
+
+/* @planning */

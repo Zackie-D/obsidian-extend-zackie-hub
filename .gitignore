@@ -14,3 +14,6 @@ data.json.*
 .env.*
 .DS_Store
 Thumbs.db
+
+planning.json
+planning.json.*
