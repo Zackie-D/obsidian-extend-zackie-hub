@@ -1875,25 +1875,6 @@ dialog select {
   }
 }
 @media (min-width: 1031px) and (max-width: 1160px) {
-  #app {
-    --rail: 6.8rem;
-  }
-  .rail {
-    padding-inline: 0.95rem;
-    margin-right: 0;
-  }
-  .rail :is(.brand strong, .entry span, .entry .end, .user > div, .user button) {
-    display: none;
-  }
-  .rail .brand,
-  .rail .entry {
-    padding-inline: 0;
-    justify-content: center;
-  }
-  .rail .user {
-    justify-content: center;
-    padding: 0;
-  }
   .head {
     gap: 1rem;
   }
@@ -6047,11 +6028,6 @@ select option {
   }
   #app.sub #page:has(.galaxy-tools) {
     gap: 1.1rem;
-  }
-}
-@media (max-height: 520px) {
-  #app.sub:has(.galaxy-tools, .galaxy-empty) .rail-bottom {
-    display: none;
   }
 }
 @media (max-width: 440px) {
