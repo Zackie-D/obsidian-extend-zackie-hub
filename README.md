@@ -90,6 +90,6 @@ npm run package
 - `src/plugin.js` 包含插件入口、索引、视图和交互。`src/view.html` 与 `src/workbench.css` 提供界面。
 - 构建将页面内嵌到 `dist/zackie-workbench/main.js`，同时复制 `manifest.json`。可将生成的整个文件夹放入测试库的插件目录。
 - `npm test` 验证空库启动、目录和标签识别、已有数据、并发更新保护和临时 Git 仓库中的双端同步。`npm run package` 会先运行测试，再将两个程序文件打入 ZIP。
-- 发布前同步更新 `package.json`、`manifest.json`、`versions.json` 和 `RELEASE.md`。推送与版本号一致的标签，例如 `1.8.3`。标签不加 `v` 前缀。[发布工作流](.github/workflows/release.yml)会构建、测试并核对上传的文件。
+- 发布前同步更新 `package.json`、`manifest.json`、`versions.json` 和 `RELEASE.md`。推送与版本号一致的标签，例如 `1.8.4`。标签不加 `v` 前缀。[发布工作流](.github/workflows/release.yml)会构建、测试并核对上传的文件。
 
 发布文件布局参考 [Obsidian 官方示例插件](https://github.com/obsidianmd/obsidian-sample-plugin#releasing-new-releases)。

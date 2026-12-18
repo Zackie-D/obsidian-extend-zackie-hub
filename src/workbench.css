@@ -9129,11 +9129,11 @@ html:not(.handheld) #app .board:not(.wide) .read-list {
 
 /* Compact deck */
 html #app .stage .scene {
-  transform: translate(-50%, -50%) scale(calc(var(--scaleX, 0.48) * 0.648), calc(var(--scaleY, 0.48) * 0.608))
+  transform: translate(-50%, -50%) scale(calc(var(--scaleX, 0.48) * 0.81), calc(var(--scaleY, 0.48) * 0.76))
     translate(11px, 4px);
 }
 html.handheld #app .stage .scene {
-  transform: translate(-50%, -50%) scale(calc(var(--scaleX, 0.48) * 0.728), calc(var(--scaleY, 0.48) * 0.696))
+  transform: translate(-50%, -50%) scale(calc(var(--scaleX, 0.48) * 0.91), calc(var(--scaleY, 0.48) * 0.87))
     translate(11px, 4px);
 }
 #app .stage .scene:before {
