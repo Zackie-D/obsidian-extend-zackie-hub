@@ -39,6 +39,8 @@
 
 ### 从文件夹进入阅读
 
+主页会在顶层笔记目录旁列出它的直属子文件夹。一次显示十张卡片，更多目录可滑动查看。子文件夹卡片会统计下级目录里的 Markdown 笔记、PDF 和常见图片。只有附件的子文件夹也能打开，图片支持预览（最多 15 MB），PDF 可在新标签页打开。
+
 左右滑动或滚轮切换文件夹。点击后，选中的文件夹会移到中央并展开。左栏可查找目录与文档，右栏可阅读正文、切换篇目或打开新标签页。开启系统的减少动态效果后直接打开阅读窗口。
 
 ![双栏目录和只读文档](docs/reader.png)
@@ -88,6 +90,6 @@ npm run package
 - `src/plugin.js` 包含插件入口、索引、视图和交互。`src/view.html` 与 `src/workbench.css` 提供界面。
 - 构建将页面内嵌到 `dist/zackie-workbench/main.js`，同时复制 `manifest.json`。可将生成的整个文件夹放入测试库的插件目录。
 - `npm test` 验证空库启动、目录和标签识别、已有数据、并发更新保护和临时 Git 仓库中的双端同步。`npm run package` 会先运行测试，再将两个程序文件打入 ZIP。
-- 发布前同步更新 `package.json`、`manifest.json`、`versions.json` 和 `RELEASE.md`。推送与版本号一致的标签，例如 `1.8.2`。标签不加 `v` 前缀。[发布工作流](.github/workflows/release.yml)会构建、测试并核对上传的文件。
+- 发布前同步更新 `package.json`、`manifest.json`、`versions.json` 和 `RELEASE.md`。推送与版本号一致的标签，例如 `1.8.3`。标签不加 `v` 前缀。[发布工作流](.github/workflows/release.yml)会构建、测试并核对上传的文件。
 
 发布文件布局参考 [Obsidian 官方示例插件](https://github.com/obsidianmd/obsidian-sample-plugin#releasing-new-releases)。

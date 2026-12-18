@@ -1,6 +1,6 @@
 {
   "name": "zackie-workbench",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "private": true,
   "description": "A responsive workspace for Obsidian, with tasks, folders, and reading history.",
   "author": "Zackie-D",

@@ -47,6 +47,41 @@ function routesOf(text) {
     .filter((r) => r.steps.length)
     .sort((a, b) => Number(b.title.includes('负责人')) - Number(a.title.includes('负责人')));
 }
+// Second-level folders are independent entries in the deck. Keep attachments out
+// of the Markdown index and do not read binary content while building the deck.
+const deckAsset = (ext) => /^(pdf|png|jpe?g|gif|webp)$/i.test(ext);
+function subfolderCards(vault, docs) {
+  const groups = new Map();
+  function group(path, isFolder = false) {
+    const [parent, name, file] = path.split('/', 3);
+    if (!parent || !name || (!isFolder && !file) || parent.startsWith('.') || name.startsWith('.')) return;
+    const key = parent + '/' + name + '/';
+    if (!groups.has(key)) groups.set(key, { name, parent, path: key, files: [], unit: '篇' });
+    return groups.get(key);
+  }
+  for (const d of docs) group(d.path)?.files.push(d);
+  for (const f of vault.getAllLoadedFiles?.() ?? vault.getFiles?.() ?? []) {
+    if (Array.isArray(f.children)) {
+      group(f.path, true);
+      continue;
+    }
+    if (!deckAsset(f.extension)) continue;
+    const card = group(f.path);
+    if (!card) continue;
+    card.unit = '项';
+    card.files.push({
+      name: f.path.split('/').pop(),
+      path: f.path,
+      dir: f.path.slice(0, f.path.lastIndexOf('/')),
+      asset: f.extension.toLowerCase(),
+      mtime: f.stat.mtime,
+    });
+  }
+  const cards = [...groups.values()];
+  for (const card of cards) card.count = card.files.length;
+  return cards.sort((a, b) => a.path.localeCompare(b.path, 'zh', { numeric: true }));
+}
+
 async function collect(app) {
   const { vault, metadataCache: cache } = app;
   const docs = vault
@@ -112,7 +147,15 @@ async function collect(app) {
     if (!f || f.extension !== 'md') throw Error('笔记已移动，请刷新索引');
     return vault.cachedRead(f);
   }
-  const data = { docs, byPath, resolve, read, reviews: [], routes: [] };
+  const data = {
+    docs,
+    byPath,
+    resolve,
+    read,
+    reviews: [],
+    routes: [],
+    subfolders: subfolderCards(vault, docs),
+  };
   // Optional template-based views only appear when the vault supplies the relevant notes.
   data.report = docs.find((d) => d.name === '周报' || d.tags.includes('周报'));
   data.map = docs.find((d) => d.name === '阅读路线' || d.name === '知识地图');
@@ -625,8 +668,15 @@ module.exports = class Workbench extends Plugin {
         if (f?.extension === 'md') this.record(f.path);
       }),
     );
-    const invalidate = (file) => {
-      if (file && file.extension !== 'md' && file.children === undefined) return;
+    const invalidate = (file, oldPath) => {
+      if (
+        file &&
+        !oldPath &&
+        file.extension !== 'md' &&
+        !deckAsset(file.extension) &&
+        file.children === undefined
+      )
+        return;
       clearTimeout(this.update);
       this.update = setTimeout(() => {
         for (const l of ws.getLeavesOfType(VIEW)) l.view.ui?.stale();
@@ -1119,23 +1169,27 @@ function mount(window, document, data, plugin, desk) {
     }
     const foldersList = [...directories.keys()].sort((a, b) => a.localeCompare(b, 'zh', { numeric: true }));
     const cats = [...new Set(pending.map((d) => d.category))].sort((a, b) => a.localeCompare(b, 'zh'));
-    // Keep the ten physical positions of the v1.6 carousel. Populate them with
-    // real folders first and derived collections for small or flat vaults.
+    // Keep each set of subfolders beside its parent. For compact vaults, fill
+    // any remaining slots with the existing smart collections.
     const projects = [];
     function add(name, path, files, kind = 'filter') {
       projects.push({ name, path, count: files.length, files, kind });
     }
     add('全部文档', '', docs, 'folder');
-    const roots = foldersList
-      .filter((p) => p && !p.includes('/'))
-      .sort((a, b) => directories.get(b) - directories.get(a));
-    for (const path of roots.slice(0, 8))
-      add(
-        path,
-        path + '/',
-        docs.filter((d) => d.path.startsWith(path + '/')),
-        'folder',
-      );
+    const roots = new Map();
+    const rootFor = (path) => {
+      if (!roots.has(path)) roots.set(path, { files: [], children: [] });
+      return roots.get(path);
+    };
+    for (const d of docs) if (d.dir) rootFor(d.dir.split('/')[0]).files.push(d);
+    for (const card of data.subfolders) rootFor(card.parent).children.push(card);
+    const ordered = [...roots.entries()].sort(
+      ([a, x], [b, y]) => y.files.length - x.files.length || a.localeCompare(b, 'zh', { numeric: true }),
+    );
+    for (const [name, { files, children }] of ordered) {
+      if (files.length) add(name, name + '/', files, 'folder');
+      projects.push(...children);
+    }
     const filters = [
       ['最近更新', (d) => d.id < 30],
       ['根目录', (d) => !d.dir],
@@ -1774,8 +1828,7 @@ function mount(window, document, data, plugin, desk) {
 
   // Continuous position keeps dragging and inertial scrolling on the same track.
   const stage = $('.stage'),
-    N = projects.length,
-    mod = (v, n = N) => ((v % n) + n) % n;
+    mod = (v, n = projects.length) => ((v % n) + n) % n;
   const slots = [
     [-72, 53, 155, 263, -39, 20],
     [7, 61, 151, 275, -45, 20],
@@ -1790,24 +1843,36 @@ function mount(window, document, data, plugin, desk) {
     [832, 138, 101, 263, -91, 4],
     [928, 142, 91, 260, -90, 2],
   ];
+  function folderTitle(p) {
+    return (p.parent ? p.parent + ' / ' : '') + p.name;
+  }
   function labelFolder(el, p) {
-    el.title = p.name;
-    el.setAttribute('aria-label', p.name + '，' + p.count + ' 篇笔记');
-    el.title = p.name + ' · ' + p.count + ' 篇';
+    const title = folderTitle(p) + ' · ' + p.count + ' ' + (p.unit || '篇');
+    el.setAttribute('aria-label', title);
+    el.title = title;
     el.querySelector('.engraving').innerHTML =
-      `<i>${icon('files')} ${p.count}</i><span class="trunc">${esc(p.name)}</span>`;
+      `<i>${icon('files')} ${p.count}</i><span class="trunc"${p.name.length > 10 ? ' style="font-size:.89em;transform-origin:left;transform:scaleX(calc(.73 + .16 * var(--lit,1)))"' : ''}>${esc(p.name)}</span>`;
   }
   let disposeFolio = null;
-  const folders = projects.map((p, i) => {
-    const el = document.createElement('button');
-    el.className = 'folder';
-    el.dataset.project = i;
-    const layers = '<span class="paper"></span><span class="pocket"></span>';
-    el.innerHTML = `<span class="pane silver">${layers}</span><span class="pane jewel">${layers}</span><span class="engraving"></span>`;
-    labelFolder(el, p);
-    $('#rack').append(el);
-    return el;
-  });
+  const rack = $('#rack');
+  let folders = [],
+    visibleFolders = [];
+  function rebuildDeck() {
+    rack.replaceChildren();
+    visibleFolders = [];
+    folders = projects.map((p, i) => {
+      const el = document.createElement('button');
+      el.className = 'folder';
+      el.dataset.project = i;
+      el.hidden = true;
+      const layers = '<span class="paper"></span><span class="pocket"></span>';
+      el.innerHTML = `<span class="pane silver">${layers}</span><span class="pane jewel">${layers}</span><span class="engraving"></span>`;
+      labelFolder(el, p);
+      rack.append(el);
+      return el;
+    });
+  }
+  rebuildDeck();
   let pos = active,
     goal = active,
     drag = null,
@@ -1816,29 +1881,62 @@ function mount(window, document, data, plugin, desk) {
     velocity = 0,
     swiped = false;
   function paintDeck() {
-    active = mod(Math.round(pos));
+    const center = Math.round(pos);
+    active = mod(center);
     if (mobile) {
       const p = projects[active],
-        caption = $('#deckCaption'),
-        label = p.name + ' · ' + p.count + ' 篇';
-      if (caption.textContent !== label) {
-        caption.dataset.project = active;
-        caption.textContent = label;
-      }
+        caption = $('#deckCaption');
+      caption.dataset.project = active;
+      const label = p.name + ' · ' + p.count + ' ' + (p.unit || '篇');
+      if (caption.textContent !== label) caption.textContent = label;
     }
-    folders.forEach((el, i) => {
-      const raw = mod(i - pos + 4.5) - 0.5,
+    // Only ten physical positions are visible, even when the collection is larger.
+    const next = [];
+    for (let slot = 0; slot < 10; slot++) {
+      const i = mod(center + slot - 4),
+        el = folders[i];
+      const raw = slot + (center - pos),
         k = Math.floor(raw),
         u = raw - k;
       const [x, y, w, h, dy, dx] = slots[k + 1].map((v, j) => v + (slots[k + 2][j] - v) * u);
       const wt = Math.max(0, 1 - Math.abs(raw - 4)),
         edge = Math.min(1, 1 + 2 * raw, 19 - 2 * raw);
+      next.push(el);
+      el.hidden = false;
       el.style.cssText = `transform:matrix(${w / 224},${dy / 224},${dx / 296},${h / 296},${x},${y});z-index:${k + 2};opacity:${edge};--lit:${wt};--fit:${raw < 3.8 ? 0.87 : 1}`;
       el.classList.toggle('chosen', i === active);
       el.classList.toggle('back', raw < 3.55);
       el.setAttribute('aria-pressed', i === active);
-    });
+    }
+    for (const el of visibleFolders)
+      if (!next.includes(el)) {
+        el.hidden = true;
+        el.classList.remove('chosen');
+        el.setAttribute('aria-pressed', 'false');
+      }
+    visibleFolders = next;
   }
+  function refreshDeck(previous) {
+    if (previous.length !== projects.length || projects.some((p, i) => p.path !== previous[i].path)) {
+      const selected = previous[active];
+      cancelPick();
+      clearTimeout(wheelTimer);
+      cancelAnimationFrame(moving);
+      moving = lastTick = 0;
+      drag = null;
+      const index = projects.findIndex((p) => p.path === selected?.path);
+      pos = goal = index >= 0 ? index : Math.min(active, projects.length - 1);
+      rebuildDeck();
+      schedule();
+    } else {
+      for (const [i, p] of projects.entries()) {
+        if (previous[i].count !== p.count || previous[i].name !== p.name || previous[i].unit !== p.unit)
+          labelFolder(folders[i], p);
+      }
+    }
+    paintDeck();
+  }
+
   let lastTick = 0;
   function glide(time) {
     const dt = Math.min(50, time - lastTick || 16);
@@ -2068,7 +2166,12 @@ function mount(window, document, data, plugin, desk) {
       collapsed = false,
       readTimer;
     const ordered = projects.map((p) =>
-      [...p.files].sort((a, b) => Number(b.dir + '/' === p.path) - Number(a.dir + '/' === p.path)),
+      [...p.files].sort(
+        (a, b) =>
+          Number(!!a.asset) - Number(!!b.asset) ||
+          Number(b.dir + '/' === p.path) - Number(a.dir + '/' === p.path) ||
+          b.mtime - a.mtime,
+      ),
     );
     const small = matchMedia('(max-width:619px)');
     const tool = (attr, label, ic, cls = '') =>
@@ -2115,7 +2218,7 @@ function mount(window, document, data, plugin, desk) {
       tree.innerHTML =
         projects
           .map((p, j) => {
-            const match = !q || text(p.name).includes(q);
+            const match = !q || text(folderTitle(p)).includes(q);
             let list = ordered[j]
               .map((d, k) => ({ d, k }))
               .filter(({ d }) => match || text(d.name).includes(q));
@@ -2125,11 +2228,11 @@ function mount(window, document, data, plugin, desk) {
             const rows = (q ? list : list.slice(0, limit))
               .map(
                 ({ d, k }) =>
-                  `<button data-fnote="${j}:${k}" title="${esc(displayPath(d.path))}" ${sel && k === at ? 'aria-current="page"' : ''}>${icon('file')}<span>${esc(d.name)}</span></button>`,
+                  `<button data-fnote="${j}:${k}" title="${esc(displayPath(d.path))}" ${sel && k === at ? 'aria-current="page"' : ''}>${icon(d.asset === 'pdf' ? 'file-text' : d.asset ? 'image' : 'file')}<span>${esc(d.name)}</span></button>`,
               )
               .join('');
-            return `<div class="fl-group"><button data-fgroup="${j}" aria-expanded="${!!open}" class="${sel ? 'is-focus' : ''}">${icon('right')}${icon('folder')}<span>${esc(p.name)}</span><small>${list.length}</small></button>
-   ${open ? `<div class="fl-items">${rows}${!q && limit < list.length ? `<button data-more-files>展开全部 ${list.length} 篇 ${icon('down')}</button>` : ''}</div>` : ''}</div>`;
+            return `<div class="fl-group"><button data-fgroup="${j}" title="${esc(folderTitle(p))}" ${p.parent ? 'style="padding-left:26px"' : ''} aria-expanded="${!!open}" class="${sel ? 'is-focus' : ''}">${icon('right')}${icon('folder')}<span>${esc(p.name)}</span><small>${list.length}</small></button>
+   ${open ? `<div class="fl-items">${rows}${!q && limit < list.length ? `<button data-more-files>展开全部 ${list.length} ${p.unit || '篇'} ${icon('down')}</button>` : ''}</div>` : ''}</div>`;
           })
           .join('') || '<p>没有匹配的文件夹或文档</p>';
     }
@@ -2138,7 +2241,7 @@ function mount(window, document, data, plugin, desk) {
         p = projects[group],
         d = list[at];
       $('#dialog-title').textContent = p.name + ' · 工作文档';
-      $('.fl-crumb').innerHTML = `<span>工作文档 ${icon('right')}</span>${esc(p.name)}`;
+      $('.fl-crumb').innerHTML = `<span>${esc(p.parent || '工作文档')} ${icon('right')}</span>${esc(p.name)}`;
       $('[data-step="-1"]').disabled = !at;
       $('[data-step="1"]').disabled = at >= list.length - 1;
       $('.fl-tab').disabled = !d;
@@ -2149,10 +2252,22 @@ function mount(window, document, data, plugin, desk) {
         currentRead = null;
         return;
       }
-      currentRead = { id: d.id, heading, position: null };
-      doc.innerHTML = `<h2>${esc(d.name)}</h2><div class="fl-meta">${icon('clock')}更新于 ${isoDay(new Date(d.mtime)).replaceAll('-', '.')}<i></i>第 ${at + 1} / ${list.length} 篇</div><div class="fl-body">正在读取…</div>`;
+      currentRead = d.asset ? { attachment: d } : { id: d.id, heading, position: null };
+      doc.innerHTML = `<h2>${esc(d.name)}</h2><div class="fl-meta">${icon('clock')}更新于 ${isoDay(new Date(d.mtime)).replaceAll('-', '.')}<i></i>第 ${at + 1} / ${list.length} ${p.unit || '篇'}</div><div class="fl-body">正在读取…</div>`;
       // Replace the mount point on every selection so a late read cannot overwrite its successor.
       const body = doc.querySelector('.fl-body');
+      if (d.asset) {
+        const pdf = d.asset === 'pdf';
+        body.innerHTML = `<div class="reader-tools"><small>${esc(d.path)}</small></div>
+    <div class="md"><button class="tool" data-action="open-tab">${icon('external-link')}在新标签页打开${pdf ? ' PDF' : '图片'}</button></div>`;
+        if (!pdf) {
+          const preview = document.createElement('div');
+          preview.dataset.img = d.path;
+          body.querySelector('.md').prepend(preview);
+          imageIn(preview, null);
+        }
+        return;
+      }
       renderBody(body, d.id, heading).then(() => {
         if (!body.isConnected || !body.querySelector('.md')) return;
         readTimer = setTimeout(() => {
@@ -2260,6 +2375,7 @@ function mount(window, document, data, plugin, desk) {
     };
     navTree();
     renderNote();
+    tree.querySelector('[data-fgroup].is-focus')?.scrollIntoView({ block: 'center' });
     tree.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
     flyFromShelf(src, box);
   }
@@ -2979,7 +3095,10 @@ function mount(window, document, data, plugin, desk) {
   }
   async function imageIn(span, id) {
     const path = span.dataset.img,
-      f = app.metadataCache.getFirstLinkpathDest(path, docs[id].path);
+      f =
+        id === null
+          ? app.vault.getFileByPath(path)
+          : app.metadataCache.getFirstLinkpathDest(path, docs[id].path);
     if (
       !f ||
       !['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(f.extension.toLowerCase()) ||
@@ -3116,11 +3235,11 @@ function mount(window, document, data, plugin, desk) {
   }
   async function openReaderTab(button) {
     if (button.disabled || !modal.open || !currentRead) return;
-    const note = docs[currentRead.id];
+    const note = currentRead.attachment || docs[currentRead.id];
     // The displayed breadcrumb may use an alias. Only open an existing vault file.
     const file = note && app.vault.getFileByPath(note.path);
-    if (file?.extension !== 'md') {
-      toast('笔记已移动或删除，请刷新工作台');
+    if (!file || file.extension.toLowerCase() !== (note.asset || 'md')) {
+      toast('文件已移动或删除，请刷新工作台');
       return;
     }
     button.disabled = true;
@@ -3990,13 +4109,7 @@ function mount(window, document, data, plugin, desk) {
     updateReport();
     todoTopic = cats.indexOf(topic);
     if (!routes[routeIndex]) routeIndex = 0;
-    for (const [i, p] of projects.entries()) {
-      if (previous[i].count !== p.count || previous[i].name !== p.name) labelFolder(folders[i], p);
-    }
-    if (mobile) {
-      const p = projects[active];
-      $('#deckCaption').textContent = p.name + ' · ' + p.count + ' 篇';
-    }
+    refreshDeck(previous);
     $('[data-action=resources]').title = '更多工作入口';
     if (page === 'home') {
       renderRecent();

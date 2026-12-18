@@ -22,7 +22,8 @@ async function start({mobile = false, files = [], initial = null, mounted = true
     vault: {
       on: noop,
       getName: () => 'Demo',
-      getMarkdownFiles: () => files.slice(),
+      getMarkdownFiles: () => files.filter(f=>f.extension==='md'),
+      getAllLoadedFiles: () => files.slice(),
       getFileByPath: path => files.find(f => f.path === path),
       cachedRead: async file => file.text,
       adapter: {
@@ -105,6 +106,30 @@ test('The current vault supplies reading labels, folders and the weekly report',
   assert.equal(view.snapshot.docs.length,4);
   assert.equal(view.snapshot.docs.filter(n=>n.todo).length,2);
   assert.equal(view.snapshot.report.name,'周报');
+});
+
+test('Subfolder cards include nested files, empty folders and attachments without polluting the note index', async()=>{
+  const files = ['Shelf/Index.md','Shelf/Notes/Topic/Entry.md','Shelf/Notes/Guide.PDF',
+    'Shelf/Photos/Map.jpg','Shelf/Notes2/Example.md','Shelf/Notes/draft.tmp'].map((path,i)=>({
+    path, basename:path.split('/').pop().split('.')[0], extension:path.split('.').pop(),
+    text:'Sample note', tags:[], stat:{mtime:100+i}
+  }));
+  files.push({path:'Shelf/Empty',children:[]});
+  const {view,notices} = await start({files,mobile:true});
+  view.ui = {updateIndex: () => true};
+  const cards = async()=>{
+    await view.refresh();
+    return Array.from(view.snapshot.subfolders,c=>[c.path,c.count]);
+  };
+  assert.deepEqual(await cards(),[
+    ['Shelf/Empty/',0],['Shelf/Notes/',2],['Shelf/Notes2/',1],['Shelf/Photos/',1]
+  ]);
+  assert.equal(view.snapshot.docs.length,3);
+  assert.equal(view.snapshot.subfolders[1].files.find(f=>f.asset)?.asset,'pdf');
+  files.pop();
+  files[3].path='Shelf/Notes/Map.jpg';
+  assert.deepEqual(await cards(),[['Shelf/Notes/',3],['Shelf/Notes2/',1]]);
+  assert.deepEqual(notices,[]);
 });
 
 test('An existing data file is retained and concurrent updates are not overwritten',async()=>{
