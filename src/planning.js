@@ -193,6 +193,46 @@ function planningScale(view, months, mode, preferred = 0) {
   return { unit, columns: view < minimum ? view / unit : count, width: months * unit };
 }
 
+function packPlanningRow(items, mode, low, high, firstVisible, columns) {
+  // At the same visible start, put longer tasks above the ones that finish first.
+  if (mode === 'm') {
+    items.sort((i, j) =>
+      Math.max(low, i.r.a) - Math.max(low, j.r.a) || Math.min(high, j.r.b) - Math.min(high, i.r.b),
+    );
+  } else {
+    items.sort((i, j) => i.r.a - j.r.a || i.r.b - j.r.b);
+  }
+  const ends = [];
+  for (const item of items) {
+    let lane = ends.findIndex((n) => n < item.r.a);
+    if (lane < 0) lane = ends.length;
+    ends[lane] = item.r.b;
+    item.lane = lane;
+  }
+  // Only quarterly goals use viewport priority. Reordering whole lanes opens holes in other months.
+  const count = Math.max(1, ends.length);
+  if (mode === 'm' || count === 1) return count;
+
+  const totals = ends.map(() => 0);
+  for (const { lane, r } of items) {
+    const overlap = Math.max(
+      0,
+      Math.min(r.b, firstVisible + columns - 1) - Math.max(r.a, firstVisible) + 1,
+    );
+    totals[lane] +=
+      Math.min(high, r.b) -
+      Math.max(low, r.a) +
+      1 +
+      overlap * 100 +
+      (r.a <= firstVisible && firstVisible <= r.b ? 1000 : 0);
+  }
+  const order = ends.map((_, i) => i).sort((a, b) => totals[b] - totals[a]);
+  const indices = [];
+  order.forEach((lane, i) => (indices[lane] = i));
+  for (const item of items) item.lane = indices[item.lane];
+  return count;
+}
+
 // Mounted in the existing workbench document. No second iframe or script permissions.
 function openPlanning(window, document, plugin, icon, hidePopup) {
   const store = plugin.plans;
@@ -638,9 +678,7 @@ function mountPlanning(window, root, store, find, review, icon, events) {
       rows: $$('.track').map((el) => ({
         el,
         add: el.querySelector('.addrow'),
-        items: [...el.querySelectorAll('.bar')]
-          .map((b) => ({ b, r: byId(b.dataset.bar) }))
-          .sort((i, j) => i.r.a - j.r.a || i.r.b - j.r.b),
+        items: [...el.querySelectorAll('.bar')].map((b) => ({ b, r: byId(b.dataset.bar) })),
       })),
       nav: $('.rail-scroll'),
       pins: $$('.pin'),
@@ -770,35 +808,9 @@ function mountPlanning(window, root, store, find, review, icon, events) {
     }
   }
   function layoutRows(g) {
-    // Pack the selected time range once. Panning never moves a surviving item to a new lane.
+    const firstVisible = Math.round(viewMonth(g));
     for (const row of g.rows) {
-      const ends = [];
-      for (const item of row.items) {
-        let lane = ends.findIndex((n) => n < item.r.a);
-        if (lane < 0) lane = ends.length;
-        ends[lane] = item.r.b;
-        item.lane = lane;
-      }
-      // Denser lanes sit above the short, isolated items.
-      const totals = ends.map(() => 0);
-      const firstVisible = Math.round(viewMonth(g));
-      for (const { lane, r } of row.items) {
-        const overlap = Math.max(
-          0,
-          Math.min(r.b, firstVisible + g.columns - 1) - Math.max(r.a, firstVisible) + 1,
-        );
-        totals[lane] +=
-          Math.min(high, r.b) -
-          Math.max(low, r.a) +
-          1 +
-          overlap * 100 +
-          (cross(r, firstVisible, firstVisible) ? 1000 : 0);
-      }
-      const order = ends.map((_, i) => i).sort((a, b) => totals[b] - totals[a]);
-      const indices = [];
-      order.forEach((lane, i) => (indices[lane] = i));
-      for (const item of row.items) item.lane = indices[item.lane];
-      row.laneCount = Math.max(1, ends.length);
+      row.laneCount = packPlanningRow(row.items, mode, low, high, firstVisible, g.columns);
     }
     let pitch = Math.round(clamp(window.innerHeight * 0.042, 33, 39));
     if (pitchChoice !== 'auto') pitch = Number(pitchChoice);

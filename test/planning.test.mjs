@@ -160,3 +160,43 @@ test('longer labels can widen periods without making one title dominate the time
     assert.equal(scale(1553, 30, mode, 1000).columns, 6 * span);
   }
 });
+
+const packRow = runInNewContext(code + '\n;packPlanningRow', {
+  module: {},
+  require: () => ({ Plugin: class {}, ItemView: class {}, Platform: { isMobile: true } }),
+});
+
+const rowItems = (ranges) => ranges.map(([a, b], id) => ({ r: { id, a, b } }));
+function occupied(items, month) {
+  return items.filter(({ r }) => r.a <= month && month <= r.b).map(i => i.lane).sort((a, b) => a - b);
+}
+
+test('monthly columns stay compact regardless of later long tasks or the visible window', () => {
+  const ranges = [[0, 0], [1, 1], [1, 1], [2, 2], [2, 2], [2, 12]];
+  for (const [first, columns] of [[0, 1], [1, 5], [2, 10]]) {
+    const items = rowItems(ranges);
+    assert.equal(packRow(items, 'm', 0, 12, first, columns), 3);
+    assert.deepEqual(occupied(items, 0), [0]);
+    assert.deepEqual(occupied(items, 1), [0, 1]);
+    assert.deepEqual(occupied(items, 2), [0, 1, 2]);
+    assert.deepEqual(occupied(items, 3), [0]);
+    assert.deepEqual(items.filter(i => i.r.a === 1).map(i => i.r.id), [1, 2]);
+  }
+});
+
+test('monthly tasks reuse the first free lane without splitting or overlapping ongoing bars', () => {
+  const items = rowItems([[3, 3], [1, 4], [0, 2], [4, 4], [2, 2], [5, 6]]);
+  assert.equal(packRow(items, 'm', 2, 6, 3, 3), 3);
+  for (const [month, count] of [[2, 3], [3, 2], [4, 2], [5, 1], [6, 1]]) {
+    assert.deepEqual(occupied(items, month), Array.from({ length: count }, (_, i) => i));
+  }
+  assert.equal(items.find(i => i.r.id === 1).lane, 0);
+  assert.equal(packRow([], 'm', 0, 6, 0, 3), 1);
+});
+
+test('quarterly goals keep the visible-period priority', () => {
+  const items = rowItems([[0, 2], [0, 8], [3, 5]]);
+  assert.equal(packRow(items, 'q', 0, 8, 6, 3), 2);
+  assert.equal(items.find(i => i.r.id === 1).lane, 0);
+  assert.deepEqual(occupied(items, 4), [0, 1]);
+});
