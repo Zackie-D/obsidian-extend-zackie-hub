@@ -124,3 +124,39 @@ test('An incomplete mirror, missing file or orphaned task blocks planning writes
   }
   assert.equal(d.scheduled(), 1);
 });
+
+const scale = runInNewContext(code + '\n;planningScale', {
+  module: {},
+  require: () => ({ Plugin: class {}, ItemView: class {}, Platform: { isMobile: true } }),
+});
+
+test('planning adds whole month columns on wide screens in both views', () => {
+  for (const [mode, expected] of [['m', 8], ['q', 24]]) {
+    const { unit, columns, width } = scale(1553, 30, mode);
+    assert.equal(columns, expected);
+    assert.equal(unit, 1553 / expected);
+    assert.equal(width, unit * 30);
+    assert.equal(scale(1553, 3, mode).columns, 3);
+    assert.equal(scale(1553, 3, mode).width, 1553);
+  }
+});
+
+test('planning preserves minimum width and scrolls even a single column on narrow screens', () => {
+  for (const [mode, min] of [['m', 184], ['q', 64]]) {
+    for (const view of [min - 1, min, min * 2 - 1, min * 2, 788.5, 1024, 2048]) {
+      const { unit, columns, width } = scale(view, 48, mode);
+      assert.ok(unit >= min);
+      assert.equal(columns, view < min ? view / min : Math.floor(view / min));
+      assert.ok(Math.abs(unit * columns - view) < 1e-6);
+      assert.ok(Math.abs(width - 48 * unit) < 1e-6);
+    }
+    assert.equal(scale(min - 8, 1, mode).width, min);
+  }
+});
+
+test('longer labels can widen periods without making one title dominate the timeline', () => {
+  for (const [mode, span] of [['m', 1], ['q', 3]]) {
+    assert.equal(scale(1553, 30, mode, 220 / span).columns, 7 * span);
+    assert.equal(scale(1553, 30, mode, 1000).columns, 6 * span);
+  }
+});

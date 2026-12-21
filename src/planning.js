@@ -182,6 +182,17 @@ class PlanningStore {
   }
 }
 
+// Keep whole months in view, except when even one month needs horizontal scrolling.
+function planningScale(view, months, mode, preferred = 0) {
+  const minimum = mode === 'm' ? 184 : 64;
+  // A long title can widen one period, but should not crowd later periods off the screen.
+  const target = Math.max(minimum, Math.min(preferred, mode === 'm' ? 252 : 84));
+  const fit = Math.min(Math.floor(view / minimum), Math.round(view / target));
+  const count = Math.min(months, Math.max(1, fit));
+  const unit = Math.max(minimum, view / count);
+  return { unit, columns: view < minimum ? view / unit : count, width: months * unit };
+}
+
 // Mounted in the existing workbench document. No second iframe or script permissions.
 function openPlanning(window, document, plugin, icon, hidePopup) {
   const store = plugin.plans;
@@ -634,7 +645,16 @@ function mountPlanning(window, root, store, find, review, icon, events) {
       nav: $('.rail-scroll'),
       pins: $$('.pin'),
       last: null,
+      preferred: 0,
     });
+    // Measure once per render, before the grid constrains labels. Include bar gaps and padding.
+    for (const row of g.rows) {
+      for (const { b, r } of row.items) {
+        const span = Math.max(mode === 'm' ? 1 : 3, r.b - r.a + 1);
+        const label = b.querySelector('.label-box span').scrollWidth;
+        g.preferred = Math.max(g.preferred, (label + 36) / span);
+      }
+    }
     sizeGrid(x);
     grid.scrollTop = y;
     grid.addEventListener(
@@ -642,6 +662,8 @@ function mountPlanning(window, root, store, find, review, icon, events) {
       () => {
         if (g !== geometry || dragging) return;
         if (g.last === grid.scrollLeft) return;
+        // Widening the board can clamp scrollLeft before ResizeObserver restores the anchor.
+        if (board.clientWidth !== g.boardWidth) return;
         if (!selectionLock || selectionLock.x === undefined) {
           const offset = mode === 'q' && g.columns >= 6 ? 3.05 : 0.5;
           let n = aligned(Math.floor(viewMonth(g) + offset));
@@ -665,11 +687,7 @@ function mountPlanning(window, root, store, find, review, icon, events) {
     const grid = g.grid;
     const side = $('.axis .names').getBoundingClientRect().width,
       view = Math.max(1, grid.clientWidth - side);
-    const len = high - low + 1;
-    const cols = mode === 'm' ? clamp(Math.floor(view / 218), 1, 3) : clamp(Math.floor(view / 62), 3, 12);
-    const columns = Math.min(len, cols);
-    const unit = view / columns,
-      width = len * unit;
+    const { unit, columns, width } = planningScale(view, high - low + 1, mode, g.preferred);
     if (
       g.columns > columns &&
       monthAtLeft !== null &&
@@ -677,6 +695,7 @@ function mountPlanning(window, root, store, find, review, icon, events) {
     )
       monthAtLeft = null;
     Object.assign(g, {
+      boardWidth: board.clientWidth,
       side,
       view,
       unit,
@@ -696,8 +715,9 @@ function mountPlanning(window, root, store, find, review, icon, events) {
     const percent = clamp((view / width) * 100, 3, 100);
     g.nav.firstChild.style.width = percent + '%';
     g.thumbTravel = ((100 - percent) * 100) / percent;
-    selectionLock = { x: monthAtLeft === null ? positionFor(cur, g) : pos(monthAtLeft, g) };
-    grid.scrollLeft = monthAtLeft === null ? positionFor(cur, g) : pos(monthAtLeft, g);
+    const x = monthAtLeft === null ? positionFor(cur, g) : clamp(pos(monthAtLeft, g), 0, g.maxX);
+    selectionLock = { x };
+    grid.scrollLeft = x;
     syncControls();
     paint(g, true);
     requestAnimationFrame(() => {
