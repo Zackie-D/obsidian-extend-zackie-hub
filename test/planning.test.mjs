@@ -200,3 +200,30 @@ test('quarterly goals keep the visible-period priority', () => {
   assert.equal(items.find(i => i.r.id === 1).lane, 0);
   assert.deepEqual(occupied(items, 4), [0, 1]);
 });
+
+test('calendar years stay first and numbered goals restart in each quarter', () => {
+  const items = rowItems([[0, 2], [3, 5], [0, 11], [0, 2], [3, 5], [3, 5], [6, 8], [9, 11]]);
+  ['O2-B', 'O10-E', '年度主线-Plan', 'O1-A', 'O2-D', 'O1-C', 'O1-F', 'O1-G']
+    .forEach((title, i) => { items[i].r.title = title; });
+  const lanes = () => Array.from({ length: items.length }, (_, i) => items.find(t => t.r.id === i).lane);
+  for (const [first, columns] of [[0, 12], [3, 3], [6, 3], [9, 2.5], [0, 1]]) {
+    assert.equal(packRow(items, 'q', 0, 11, first, columns), 4);
+    assert.deepEqual(lanes(), [2, 3, 0, 1, 2, 1, 1, 1]);
+  }
+});
+
+test('annual lanes are shared across years without gaps or collisions at year boundaries', () => {
+  const items = rowItems([[0, 2], [10, 13], [12, 23], [12, 14], [12, 23], [24, 35], [24, 26]]);
+  assert.equal(packRow(items, 'q', 0, 35, 13, 4), 4);
+  const lanes = items.slice().sort((a, b) => a.r.id - b.r.id).map(i => i.lane);
+  assert.deepEqual(lanes, [0, 2, 0, 3, 1, 0, 1]);
+  assert.deepEqual(occupied(items, 12), [0, 1, 2, 3]);
+});
+
+test('a clipped annual goal remains first and a twelve-month task remains a task', () => {
+  for (const mode of ['q', 'm']) {
+    const items = rowItems([[10, 14], [12, 23], [15, 17]]);
+    assert.equal(packRow(items, mode, 11, 20, 12, 6), 2);
+    assert.equal(items.find(t => t.r.id === 1).lane, mode === 'q' ? 0 : 1);
+  }
+});

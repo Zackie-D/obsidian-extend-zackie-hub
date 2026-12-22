@@ -193,6 +193,21 @@ function planningScale(view, months, mode, preferred = 0) {
   return { unit, columns: view < minimum ? view / unit : count, width: months * unit };
 }
 
+// The stored months are inclusive. Only January through December is an annual goal.
+function annualGoal(r) {
+  return r.a % 12 === 0 && r.b === r.a + 11;
+}
+
+function objectiveNumber(r) {
+  const match = /^O(\d+)\s*[-–—]/.exec(r.title);
+  return match ? Number(match[1]) : Infinity;
+}
+
+function comparePlanningGoals(a, b) {
+  return Number(annualGoal(b)) - Number(annualGoal(a)) ||
+    a.a - b.a || a.b - b.b || objectiveNumber(a) - objectiveNumber(b) || 0;
+}
+
 function packPlanningRow(items, mode, low, high, firstVisible, columns) {
   // At the same visible start, put longer tasks above the ones that finish first.
   if (mode === 'm') {
@@ -200,18 +215,34 @@ function packPlanningRow(items, mode, low, high, firstVisible, columns) {
       Math.max(low, i.r.a) - Math.max(low, j.r.a) || Math.min(high, j.r.b) - Math.min(high, i.r.b),
     );
   } else {
-    items.sort((i, j) => i.r.a - j.r.a || i.r.b - j.r.b);
+    items.sort((i, j) => comparePlanningGoals(i.r, j.r));
   }
+  // Reserve the top rows only in years that have annual goals. A cross-year bar
+  // must clear every annual row it intersects, including the following January.
+  const annualRows = new Map();
   const ends = [];
+  let count = 1;
   for (const item of items) {
-    let lane = ends.findIndex((n) => n < item.r.a);
-    if (lane < 0) lane = ends.length;
-    ends[lane] = item.r.b;
+    const { r } = item;
+    const year = Math.floor(r.a / 12);
+    let lane = 0;
+    if (mode === 'q' && annualGoal(r)) {
+      lane = annualRows.get(year) || 0;
+      annualRows.set(year, lane + 1);
+    } else {
+      if (annualRows.size) {
+        for (let y = year; y <= Math.floor(r.b / 12); y++)
+          lane = Math.max(lane, annualRows.get(y) || 0);
+      }
+      while (ends[lane] >= r.a) lane++;
+      ends[lane] = r.b;
+    }
     item.lane = lane;
+    count = Math.max(count, lane + 1);
   }
-  // Only quarterly goals use viewport priority. Reordering whole lanes opens holes in other months.
-  const count = Math.max(1, ends.length);
-  if (mode === 'm' || count === 1) return count;
+  // Viewport ranking would move an annual goal or reorder numbered objectives.
+  if (mode === 'm' || count === 1 || annualRows.size ||
+      items.some(({ r }) => Number.isFinite(objectiveNumber(r)))) return count;
 
   const totals = ends.map(() => 0);
   for (const { lane, r } of items) {
@@ -885,6 +916,7 @@ function mountPlanning(window, root, store, find, review, icon, events) {
       a = Math.max(low, Math.floor(viewMonth() + 0.01)),
       b = Math.min(high, Math.ceil(viewMonth() + geometry.columns - 0.01) - 1);
     const items = data.filter((r) => cross(r, a, b));
+    if (mode === 'q') items.sort(comparePlanningGoals);
     panel(
       periodName() + '清单',
       stamp(a) + ' – ' + stamp(b),
