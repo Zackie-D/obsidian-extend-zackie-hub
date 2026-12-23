@@ -68,23 +68,28 @@ function mergePlanning(base, local, remote) {
   }
   return planningData(next);
 }
-class PlanningStore {
-  constructor(plugin) {
+class WorkbenchFileStore {
+  constructor(plugin, key, label, empty, validate, merge) {
+    this.key = key;
+    this.label = label;
+    this.empty = empty;
+    this.validate = validate;
+    this.merge = merge;
     this.plugin = plugin;
     this.adapter = plugin.app.vault.adapter;
-    this.path = plugin.manifest.dir + '/planning.json';
+    this.path = plugin.manifest.dir + '/' + key + '.json';
     this.listeners = new Set();
     this.pending = 0;
   }
   parse(raw) {
-    return planningData(JSON.parse(raw.replace(/^\uFEFF/, '')));
+    return this.validate(JSON.parse(raw.replace(/^\uFEFF/, '')));
   }
   notify() {
     for (const fn of this.listeners) {
       try {
         fn();
       } catch (err) {
-        console.error('Workbench planning view', err);
+        console.error('Workbench ' + this.key, err);
       }
     }
   }
@@ -105,13 +110,13 @@ class PlanningStore {
             !(await this.adapter.exists(p.manifest.dir + '/manifest.json'))
           )
             throw Error('Unavailable');
-          next = emptyPlanning();
+          next = this.empty();
         }
       } catch {
         if (!this.unavailable) {
           this.unavailable = true;
           this.notify();
-          new Notice('工作规划暂时无法读取，已暂停规划写入。请检查 planning.json 或等待同步完成。', 8000);
+          new Notice(this.label + '暂时无法读取，已暂停写入。请检查 ' + this.key + '.json 或等待同步完成。', 8000);
         }
         return;
       }
@@ -127,7 +132,7 @@ class PlanningStore {
     const p = this.plugin;
     if (!this.value || p.gone || p.blocked || p.readUnavailable || this.unavailable || this.conflict)
       return false;
-    const draft = planningData(next);
+    const draft = this.validate(next);
     this.pending++;
     p.saving = p.saving
       .then(async () => {
@@ -137,7 +142,7 @@ class PlanningStore {
           let merged;
           const update = (raw) => {
             const disk = this.parse(raw);
-            merged = mergePlanning(base, draft, disk);
+            merged = this.merge(base, draft, disk);
             return JSON.stringify(merged, null, 2) + '\n';
           };
           if (await this.adapter.exists(this.path)) {
@@ -150,8 +155,8 @@ class PlanningStore {
               p.readUnavailable ||
               !(await this.adapter.exists(p.manifest.dir + '/manifest.json'))
             )
-              throw Error('Missing plan');
-            merged = mergePlanning(base, draft, emptyPlanning());
+              throw Error('Missing file');
+            merged = this.merge(base, draft, this.empty());
             await this.adapter.write(this.path, JSON.stringify(merged, null, 2) + '\n');
           }
           this.exists = true;
@@ -165,20 +170,27 @@ class PlanningStore {
         if (this.conflict) {
           let saved = false;
           try {
-            localStorage.setItem(p.prefix + 'planningRecovery', JSON.stringify(draft));
+            localStorage.setItem(p.prefix + this.key + 'Recovery', JSON.stringify(draft));
             saved = true;
           } catch {}
           if (this.pending === 1)
             new Notice(
-              '规划保存失败或存在同步冲突。' +
+              this.label + '保存失败或存在同步冲突。' +
                 (saved ? '本机已暂存修改。' : '请先备份修改。') +
-                '请核对 planning.json 后重新加载插件。',
+                '请核对 ' + this.key + '.json 后重新加载插件。',
               12000,
             );
         }
         if (--this.pending === 0) this.notify();
       });
     return true;
+  }
+}
+
+
+class PlanningStore extends WorkbenchFileStore {
+  constructor(plugin) {
+    super(plugin, 'planning', '工作规划', emptyPlanning, planningData, mergePlanning);
   }
 }
 

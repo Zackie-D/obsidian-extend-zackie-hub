@@ -1,9 +1,9 @@
 {
   "id": "zackie-workbench",
   "name": "Zackie 工作台",
-  "version": "1.9.4",
+  "version": "1.10.0",
   "minAppVersion": "1.8.0",
-  "description": "用玻璃风格的主页管理待办、安排季度目标和月度任务、浏览文件夹、回看阅读记录。支持桌面、手机和折叠屏。",
+  "description": "在工作台管理待办、工作规划和思维导图，浏览文件夹并回看阅读记录。支持桌面、手机和折叠屏。",
   "author": "Zackie",
   "isDesktopOnly": false,
   "authorUrl": "https://github.com/Zackie-D"

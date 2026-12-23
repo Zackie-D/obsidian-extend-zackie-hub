@@ -75,6 +75,16 @@
 <dialog class="glass" aria-labelledby="dialog-title"><header><h2 id="dialog-title"></h2><button class="bare" data-action="close" data-icon="x" aria-label="关闭"></button></header><div id="content"></div></dialog>
 <output aria-live="polite" id="toast"></output>
 
+<template id="mindmap-template">
+<style>/* @mindmaps-css */</style>
+<div class="mind-root">
+<div class="mind-status" role="status" hidden></div>
+<section id="home" class="shelf">正在读取画布…</section>
+<dialog id="canvas" aria-label="思维导图画布"></dialog>
+<dialog id="dialog"></dialog>
+<div id="toast" role="status"></div>
+</div>
+</template>
 <template id="plan-template">
 <style>/* @planning-css */</style>
 <div class="planner-root">

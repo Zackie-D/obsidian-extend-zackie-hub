@@ -565,14 +565,16 @@ async function vaultTarget(git, file) {
   return { target, remote, ref };
 }
 
-async function syncFile(git, file, expected, active, prepare = () => {}, validatePlan = () => {}) {
+async function syncFile(git, file, expected, active, prepare = () => {}, validatePlan = () => {}, validateMaps = () => {}) {
   const { target, remote, ref } = await vaultTarget(git, file);
   gitCheck(target === expected, '仓库或分支已变更，请重新确认同步目标');
   const pending = '请先用 Git 完成知识库同步';
   const plan = file.slice(0, -'data.json'.length) + 'planning.json';
+  const maps = file.slice(0, -'data.json'.length) + 'mindmaps.json';
   const files = [file];
   // Never start tracking a private file on the user's behalf.
   if ((await git('ls-files', '--', plan)) === plan) files.push(plan);
+  if ((await git('ls-files', '--', maps)) === maps) files.push(maps);
   const onlyData = (paths) => paths.split('\n').every((p) => !p || files.includes(p));
   const safeTree = async () => {
     gitCheck(active(), '本机同步已暂停');
@@ -601,7 +603,8 @@ async function syncFile(git, file, expected, active, prepare = () => {}, validat
       gitCheck((await git('ls-tree', id, '--', path)).startsWith('100644 '), pending);
       const obj = JSON.parse(await git('show', id + ':' + path));
       if (path === file) workbenchData(obj);
-      else planningData(obj);
+      else if (path === plan) planningData(obj);
+      else mindmapData(obj);
     }
   };
   if (start !== upstream) {
@@ -633,6 +636,7 @@ async function syncFile(git, file, expected, active, prepare = () => {}, validat
     gitCheck((await head()) === start, pending);
     gitCheck(!(await git('diff', '--name-only', '--diff-filter=D', '--', ...files)), pending);
     if (files.includes(plan)) await validatePlan();
+    if (files.includes(maps)) await validateMaps();
     await git('commit', '--only', '-m', 'Sync workbench data', '--', ...files);
   }
   const next = await head();
@@ -651,6 +655,7 @@ module.exports = class Workbench extends Plugin {
     this.prefix = VIEW + ':shared:' + (this.app.appId || this.app.vault.getName()) + ':';
     await this.initStore();
     this.plans = new PlanningStore(this);
+    this.mindmaps = new MindmapStore(this);
     this.startSync();
     addIcon(
       CRYSTAL,
@@ -673,6 +678,12 @@ module.exports = class Workbench extends Plugin {
         await this.onExternalSettingsChange();
         await leaf.view.refresh();
       },
+    });
+    this.registerObsidianProtocolHandler('zackie-mindmap', async ({ map, node }) => {
+      const leaf = await this.open();
+      if (!leaf || this.gone) return;
+      if (leaf.view.ui) leaf.view.ui.openMindmap({ map, node });
+      else leaf.view.mapRequest = { map, node };
     });
     this.registerObsidianProtocolHandler('zackie-home', () => this.open());
     const ws = this.app.workspace;
@@ -774,6 +785,7 @@ module.exports = class Workbench extends Plugin {
     try {
       await this.onExternalSettingsChange();
       gitCheck(!this.blocked, '请先解决工作台数据冲突');
+      gitCheck(!this.mindmaps.conflict && !this.mindmaps.unavailable, '请检查思维导图文件');
       gitCheck(!this.plans.conflict && !this.plans.unavailable, '请检查工作规划文件');
       const expected = this.target();
       if (mobile) {
@@ -810,6 +822,8 @@ module.exports = class Workbench extends Plugin {
               await this.saving;
             }, async () => {
               this.plans.parse(await this.app.vault.adapter.read(this.plans.path));
+            }, async () => {
+              this.mindmaps.parse(await this.app.vault.adapter.read(this.mindmaps.path));
             });
             resolve();
           } catch (e) {
@@ -996,7 +1010,8 @@ module.exports = class Workbench extends Plugin {
         this.refreshViews();
       })
       .catch(() => this.blockStore('工作台数据存在冲突，已暂停写入。请检查 data.json 后重新加载插件。'));
-    if (this.plans.listeners.size) return this.plans.reload();
+    if (this.plans.listeners.size) this.plans.reload();
+    if (this.mindmaps.listeners.size) this.mindmaps.reload();
     return this.saving;
   }
 
@@ -1056,11 +1071,12 @@ function mount(window, document, data, plugin, desk) {
     ['projects', 'list-checks', '待办总览'],
     ['library', 'folder', '工作文档'],
     ['planning', 'chart-no-axes-gantt', '工作规划'],
+    ['mindmaps', 'git-fork', '思维导图'],
     ['galaxy', 'orbit', '星系视图'],
     ['inbox', 'book-open', '待读清单'],
     ['settings', 'gear', '设置中心'],
   ];
-  let planner;
+  let pageController;
   let page = 'home',
     light = false;
   document.documentElement.classList.toggle('handheld', mobile);
@@ -3381,7 +3397,7 @@ function mount(window, document, data, plugin, desk) {
       const { target } = await vaultTarget(git, plugin.dataFile());
       show(
         '开启工作台快速同步',
-        `<p>请确认 <b>${esc(target)}</b> 是你的私有知识库。此设备会自动提交并推送已跟踪的 data.json 和 planning.json，包含待办、阅读路径、外观偏好和工作规划。远端只改动这些文件时可自动拉取。其他笔记仍按原计划同步。</p>${option('data-action="bind-sync" data-repo="' + esc(target) + '"', 'refresh', '确认并开启')}`,
+        `<p>请确认 <b>${esc(target)}</b> 是你的私有知识库。此设备会自动提交并推送已跟踪的 data.json、planning.json 和 mindmaps.json，包含待办、阅读路径、外观偏好、规划和导图。远端只改动这些文件时可自动拉取。其他笔记仍按原计划同步。</p>${option('data-action="bind-sync" data-repo="' + esc(target) + '"', 'refresh', '确认并开启')}`,
       );
     } catch (e) {
       toast(e instanceof SyncWarning ? e.message : '请先配置知识库的 Git 远端和上游分支');
@@ -3545,8 +3561,8 @@ function mount(window, document, data, plugin, desk) {
     modal.close();
     closePanel();
     hidePopup();
-    planner?.destroy();
-    planner = null;
+    pageController?.destroy();
+    pageController = null;
     page = key;
     desk.lastPage = key;
     $('#app').classList.toggle('sub', page !== 'home');
@@ -3562,7 +3578,10 @@ function mount(window, document, data, plugin, desk) {
       monitor();
       paintDeck();
       if (dirty) desk.refresh(false);
-    } else if (page === 'planning') planner = openPlanning(window, document, plugin, icon, hidePopup);
+    } else if (page === 'mindmaps') {
+      pageController = openMindmaps(window, document, plugin, icon, hidePopup, desk.mapRequest);
+      desk.mapRequest = null;
+    } else if (page === 'planning') pageController = openPlanning(window, document, plugin, icon, hidePopup);
     else ({ projects: overview, library, map: renderMap, galaxy: renderGalaxy, inbox, settings })[page]();
     window.scrollTo(0, 0);
   }
@@ -3583,7 +3602,7 @@ function mount(window, document, data, plugin, desk) {
     style.setProperty('--hue', hue);
     style.setProperty('--jewel', swatch);
     style.setProperty('--ink', light ? day : night);
-    planner?.theme();
+    pageController?.theme();
     paletteButton.title = '选择主题色，当前为' + name;
     paletteButton.setAttribute('aria-label', paletteButton.title);
     $$('[data-accent]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.accent === id)));
@@ -3708,6 +3727,7 @@ function mount(window, document, data, plugin, desk) {
       case 'more-mobile': {
         const links = [
           ['data-nav="planning"', 'chart-no-axes-gantt', '工作规划'],
+          ['data-nav="mindmaps"', 'git-fork', '思维导图'],
           ['data-nav="galaxy"', 'orbit', '星系视图'],
           ['data-action="history"', 'clock', '最近阅读'],
           ['data-action="report"', 'book', data.report ? '周报' : '最近更新'],
@@ -4008,7 +4028,7 @@ function mount(window, document, data, plugin, desk) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       hidePopup();
-      if (planner) planner.search();
+      if (pageController) pageController.search();
       else search();
     }
   });
@@ -4179,7 +4199,7 @@ function mount(window, document, data, plugin, desk) {
     setTheme(plugin.get('light', false), false);
   }
   applyPreferences();
-  navigate(desk.lastPage || 'home');
+  navigate(desk.mapRequest ? 'mindmaps' : desk.lastPage || 'home');
   refreshUsage();
   return {
     updateIndex,
@@ -4204,11 +4224,18 @@ function mount(window, document, data, plugin, desk) {
       } else if (page === 'projects') overview(true);
       else if (page === 'settings') settings();
     },
+    openMindmap(link) {
+      if (page === 'mindmaps') pageController.jump(link);
+      else {
+        desk.mapRequest = link;
+        navigate('mindmaps');
+      }
+    },
     get galaxyView() {
       return galaxy?.view;
     },
     destroy() {
-      planner?.destroy();
+      pageController?.destroy();
       cancelPick();
       disposeFolio?.();
       timelineResize.disconnect();
@@ -4254,3 +4281,5 @@ function mount(window, document, data, plugin, desk) {
 }
 
 /* @planning */
+
+/* @mindmaps */

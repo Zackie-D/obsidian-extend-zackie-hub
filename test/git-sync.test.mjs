@@ -88,6 +88,25 @@ test('Quick sync isolates the tracked data file and only fast-forwards safe upda
   assert.equal(run(a, 'diff', '--cached', '--name-only'), 'Draft.md');
   await sync(b);
   assert.deepEqual(JSON.parse(readFileSync(join(b, plan), 'utf8')), sample);
+  const maps = file.replace('data.json', 'mindmaps.json');
+  const doc = { schema: 1, maps: {} };
+  writeFileSync(join(b, maps), JSON.stringify(doc));
+  await sync(b);
+  assert.equal(run(hub, 'ls-tree', '--name-only', 'HEAD', '--', maps), '');
+  run(b, 'add', '--', maps);
+  run(b, 'commit', '-m', 'Track mind maps', '--', maps);
+  run(b, 'push');
+  run(a, 'pull', '--ff-only');
+  doc.maps.one = {
+    id: 'one', name: 'Example', root: 'x',
+    nodes: { x: { id: 'x', parent: '', title: 'Topic', tags: [] } },
+  };
+  writeFileSync(join(a, maps), JSON.stringify(doc));
+  await sync(a);
+  assert.equal(run(hub, 'log', '-1', '--name-only', '--format='), maps);
+  assert.equal(run(a, 'diff', '--cached', '--name-only'), 'Draft.md');
+  await sync(b);
+  assert.deepEqual(JSON.parse(readFileSync(join(b, maps), 'utf8')), doc);
   data(b, 'another edit');
   await sync(b);
   data(a, 'concurrent edit');

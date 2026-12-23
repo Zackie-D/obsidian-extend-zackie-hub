@@ -26,9 +26,11 @@ function inline(source, token, replacement) {
 }
 
 const template = inline(await read('src/view.html'), '/* @workbench-css */', await read('src/workbench.css'));
-const html = inline(template, '/* @planning-css */', await read('src/planning.css'));
+const planTemplate = inline(template, '/* @planning-css */', await read('src/planning.css'));
+const html = inline(planTemplate, '/* @mindmaps-css */', await read('src/mindmaps.css'));
 assert.doesNotMatch(html, /<script\b/i);
-const source = inline(await read('src/plugin.js'), '/* @planning */', await read('src/planning.js'));
+const planSource = inline(await read('src/plugin.js'), '/* @planning */', await read('src/planning.js'));
+const source = inline(planSource, '/* @mindmaps */', await read('src/mindmaps.js'));
 const bundle = inline(source, "require('./view.html')", JSON.stringify(html));
 new Script(bundle, { filename: 'main.js' });
 const output = new URL(`dist/${manifest.id}/`, root);

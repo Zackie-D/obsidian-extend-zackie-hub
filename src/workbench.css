@@ -9828,3 +9828,23 @@ html dialog .fl-doc .md p {
 @media(max-width:365px){
  #app .head.planning-open .pocket-brand{display:none}
 }
+
+#app .head.mind-open :is(.new,.search:not(.mind-search),[data-action=alerts]){display:none}
+#app.sub:has(#mindmaps){height:100dvh;min-height:0;row-gap:8px;overflow:hidden}
+#app.sub:has(#mindmaps) #page{overflow:visible;min-width:0;min-height:0}
+#mindmaps{height:100%;min-width:0;min-height:0}
+#app .head .mind-new{border-radius:32px;height:40px;display:flex;gap:7px;align-items:center;color:var(--paper,#fff);background:var(--ink);padding:0 16px;white-space:nowrap}
+#app .head .mind-new .ico{width:17px}
+html.light #app .head .mind-new{color:white}
+html:not(.light) #app .head .mind-new{color:#11141b}
+#app .head .mind-search{cursor:pointer}
+@media(max-width:880px){
+ #app .head .mind-new{justify-content:center;width:38px;height:38px;padding:0}
+ #app .head .mind-new span{display:none}
+ #app .head.mind-open .actions{gap:4px}
+}
+@media(max-width:510px){#app.sub:has(#mindmaps){padding-inline:10px}}
+@media(max-height:950px){
+ #app #rail #nav:has([data-nav=mindmaps]){gap:clamp(4px,1vh,12px);margin-top:clamp(1rem,3vh,3rem)}
+ #app #rail #nav:has([data-nav=mindmaps]) .entry{height:clamp(38px,5.5vh,52px)}
+}
