@@ -1,4 +1,4 @@
-.photo-pane {
+.photo-body {
   display: flex;
   align-items: center;
   flex-direction: column;
@@ -145,10 +145,6 @@
 }
 #app.compact:not(.nav-open) .rail-bottom .profile-photo {
   display: none;
-}
-dialog.glass.profile-editor {
-  width: min(420px, 94vw);
-  padding: 22px;
 }
 dialog.profile-editor .photo-actions button {
   font-size: 14px;
@@ -633,15 +629,6 @@ html:not(.handheld) .tl-list > .tl-task {
 #tl-error {
   color: var(--red);
 }
-.todo-editor label.tl-check {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 7px;
-  align-self: end;
-  min-height: 40px;
-}
-.todo-editor .tl-check input[type="checkbox"],
 .todo-editor .tl-sub-input input[type="checkbox"] {
   appearance: auto;
   accent-color: var(--ink);
@@ -738,4 +725,223 @@ html:not(.handheld) .tl-list > .tl-task {
 }
 .handheld .tl-new input {
   font-size: 16px;
+}
+
+/* Keep the header and actions in the dialog. Only the fields scroll. */
+dialog.glass:is(.edit-todo, .tl-dialog, .profile-editor)[open] {
+  --inset: clamp(16px, 2.2rem, 30px);
+  --field-h: clamp(40px, 3.8rem, 50px);
+  --sheet-width: clamp(510px, 49rem, 624px);
+  --field-text: clamp(14px, 1.35rem, 17px);
+  --field-border: color-mix(in srgb, var(--frost) 22%, transparent);
+  display: flex;
+  flex-direction: column;
+  width: min(var(--sheet-width), 100vw - 24px);
+  max-width: none;
+  max-height: min(94dvh, 100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  padding: 0;
+  overflow: hidden;
+  border-radius: clamp(19px, 2rem, 26px);
+  font-size: var(--field-text);
+}
+dialog.glass.edit-todo[open] { --sheet-width: clamp(556px, 54rem, 684px); }
+dialog.glass.profile-editor[open] { --sheet-width: 420px; }
+dialog.glass:is(.edit-todo, .tl-dialog, .profile-editor) > header {
+  flex: none;
+  margin: 0;
+  padding: clamp(12px, 1.65rem, 22px) var(--inset) 8px;
+}
+dialog.glass:is(.edit-todo, .tl-dialog, .profile-editor) > header h2 {
+  font-size: clamp(18px, 1.8rem, 23px);
+  font-weight: 600;
+}
+dialog.glass:is(.edit-todo, .tl-dialog, .profile-editor) > header .bare {
+  width: 36px;
+  height: 36px;
+  margin-right: -7px;
+  color: var(--frost);
+}
+dialog.glass:is(.edit-todo, .tl-dialog, .profile-editor) #content,
+.profile-editor #photoRoot,
+.profile-editor .photo-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+dialog.glass :is(.todo-editor, .tl-fields, .photo-body) {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-padding-block: 12px;
+  min-height: 0;
+  padding: 8px var(--inset) clamp(14px, 1.6rem, 22px);
+}
+.profile-editor .photo-body {
+  padding-top: 16px;
+}
+.photo-body > * { flex: none; }
+dialog.glass :is(.todo-editor, .tl-fields) {
+  gap: clamp(10px, 1.2rem, 18px) clamp(12px, 1.5rem, 22px);
+  grid-auto-rows: max-content;
+  align-content: start;
+}
+dialog.glass :is(.todo-editor, .tl-fields) label {
+  min-width: 0;
+  gap: 6px;
+  color: var(--inactive);
+  font-size: clamp(13px, 1.18rem, 15px);
+  line-height: 1.45;
+}
+dialog.glass :is(.todo-editor, .tl-fields) :is(input:not([type="checkbox"]), select, textarea) {
+  min-width: 0;
+  width: 100%;
+  height: var(--field-h);
+  padding: 0 13px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--solid) 70%, transparent);
+  border: 1px solid var(--field-border);
+  border-radius: 12px;
+  font-size: var(--field-text);
+  line-height: 1.4;
+}
+.light dialog.glass :is(.todo-editor, .tl-fields) :is(input:not([type="checkbox"]), select, textarea) {
+  background-color: white;
+}
+dialog.glass :is(.todo-editor, .tl-fields) :is(input:not([type="checkbox"]), select, textarea):focus {
+  outline: none;
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px var(--tint);
+}
+dialog.glass .todo-editor #todoNote {
+  padding-block: 10px;
+  height: clamp(72px, 9dvh, 108px);
+  min-height: 66px;
+  line-height: 1.5;
+}
+dialog.glass .todo-editor input[type="date"] {
+  padding-inline: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.todo-editor ::-webkit-calendar-picker-indicator { margin: 0; opacity: .75; cursor: pointer; }
+.task-title-field { display: flex; align-items: flex-end; gap: 10px; }
+.task-title-field > label:first-child { flex: 1; }
+.todo-editor label.tl-check {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--field-h);
+  height: var(--field-h);
+  border-radius: 12px;
+  border: 1px solid var(--field-border);
+  cursor: pointer;
+}
+.todo-editor .tl-check #tl-star {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.tl-check .ico { width: 20px; height: 20px; color: var(--frost); pointer-events: none; }
+.tl-check:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
+.todo-editor label.tl-check:has(:checked) { background: #f2ac1517; border-color: #e9a61e61; }
+.tl-check :checked + .ico { color: #e69a08; fill: currentColor; }
+.tl-sub-input input[type=text] { flex: 1; }
+.tl-sub-input button { min-width: 36px; border-radius: 10px; }
+.tl-marks { flex-wrap: wrap; }
+dialog .tl-fields p { font-size: var(--field-text); }
+dialog.glass:is(.edit-todo, .tl-dialog) footer,
+.profile-editor .photo-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  gap: 8px;
+  margin: 0;
+  padding: clamp(12px, 1.2rem, 17px) var(--inset) clamp(14px, 1.5rem, 21px);
+}
+dialog.glass footer :is(#todoError, #tl-error) {
+  flex-basis: 100%;
+  color: var(--red);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+dialog.glass footer :is(#todoError, #tl-error):empty { display: none; }
+dialog.glass:is(.edit-todo, .tl-dialog) footer button {
+  font-size: var(--field-text);
+  font-weight: 540;
+  min-height: var(--field-h);
+  width: auto;
+  height: auto;
+  padding: 0 1.2em;
+  border-radius: 12px;
+  box-shadow: none;
+}
+dialog.glass:is(.edit-todo, .tl-dialog) footer .tool::before { display: none; }
+dialog.glass:is(.edit-todo, .tl-dialog) footer [data-action=close] {
+  border: 1px solid var(--line);
+  color: var(--inactive);
+}
+dialog.glass.edit-todo #removeTodo, dialog.glass.tl-dialog footer .tl-link {
+  background: none;
+  min-width: 44px;
+  padding-inline: 7px;
+}
+dialog.glass.edit-todo #removeTodo:hover, dialog.glass.edit-todo #removeTodo[data-armed] {
+  background-color: color-mix(in srgb, var(--red) 10%, transparent);
+}
+dialog.glass:is(.edit-todo, .tl-dialog) footer .solid-cta,
+dialog.profile-editor .photo-save {
+  color: #fff;
+  background: linear-gradient(135deg, var(--button-ink), color-mix(in srgb, var(--button-ink) 82%, #15121f));
+}
+dialog.glass:is(.edit-todo, .tl-dialog) footer .solid-cta:hover { filter: brightness(1.05); }
+@media (max-width: 510px) {
+  dialog.glass:is(.edit-todo, .tl-dialog, .profile-editor)[open] {
+    --inset: 16px;
+    --field-h: 44px;
+    --field-text: 16px;
+  }
+  dialog.glass:is(.edit-todo, .tl-dialog) footer button { font-size: 14px; padding-inline: 14px; }
+  dialog.glass .todo-editor label:has(input[type=date]) { grid-column: 1 / -1; }
+}
+@media (max-width: 355px) {
+  dialog.glass .todo-editor { grid-template-columns: minmax(0, 1fr); }
+  dialog.glass:is(.edit-todo, .tl-dialog) footer button { padding-inline: 10px; }
+}
+@media (max-height: 570px) {
+  dialog.glass:is(.edit-todo, .tl-dialog, .profile-editor) > header { padding-block: 5px; }
+  dialog.glass:is(.edit-todo, .tl-dialog) footer, .profile-editor .photo-actions { padding-block: 8px; }
+  .profile-editor .photo-body { gap: 9px; }
+}
+
+
+/* Inherited by the planning and mind map shadow roots. */
+:root {
+  --field-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 6 8 10.5 12.5 6' fill='none' stroke='%23bdc5d2' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+:root.light {
+  --field-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 6 8 10.5 12.5 6' fill='none' stroke='%23536177' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+@media (forced-colors: none) {
+  dialog.glass #todoOwner::-webkit-calendar-picker-indicator {
+    opacity: 0;
+    cursor: pointer;
+    margin-right: -25px;
+  }
+  dialog.glass #todoOwner,
+  dialog.glass #content :is(.todo-editor, .tl-fields) select,
+  .reader-tools select[aria-label] {
+    appearance: none;
+    padding-inline-end: 38px;
+    background-image: var(--field-chevron);
+    background-repeat: no-repeat;
+    background-size: 16px;
+    background-position: right 12px center;
+    text-overflow: ellipsis;
+  }
 }

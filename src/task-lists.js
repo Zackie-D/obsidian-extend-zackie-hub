@@ -29,12 +29,12 @@ function changeProfile() {
 // The only image that leaves this editor is a small, re-encoded square.
 // Keep the source file and all cropping state out of vault storage.
 function editProfilePhoto(win, doc, root, initials, current, finish) {
-  root.innerHTML = `<div class="photo-pane">
+  root.innerHTML = `<div class="photo-pane"><div class="photo-body">
     <div class="photo-round"><span></span><img class="photo-crop" alt="头像预览" draggable="false" tabindex="0" aria-label="拖动或用方向键调整头像" hidden></div>
     <div class="photo-controls" hidden><span>−</span><input type="range" min="1" max="4" step="0.01" value="1" aria-label="缩放头像"><span>+</span></div>
     <input type="file" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif" hidden>
     <button type="button" class="photo-pick"></button>
-    <p class="photo-note" role="status"></p>
+    <p class="photo-note" role="status"></p></div>
     <div class="photo-actions"><button type="button" class="photo-clear">恢复默认</button><button type="button" class="photo-cancel">取消</button><button type="button" class="photo-save" disabled>保存</button></div>
   </div>`;
   const find = (selector) => root.querySelector(selector);
@@ -225,12 +225,17 @@ function patchTask(id, mutate, message) {
 function subRow(s = {}) {
   return `<div class="tl-sub-input"><input aria-label="完成子任务" type="checkbox" ${s.done ? 'checked' : ''}><input type="text" aria-label="子任务名称" placeholder="输入子任务" maxlength="300" value="${esc(s.name || '')}">${tlButton('drop-sub', '移除子任务', icon('x'))}</div>`;
 }
-function taskExtra(t, listId) {
+function taskStar(t) {
+  const active = t ? t.starred : page === 'projects' && mode === 'star';
+  return `<label class="tl-check" title="加星标"><input type="checkbox" aria-label="加星标" id="tl-star" ${active ? 'checked' : ''}>${icon('star')}</label>`;
+}
+function taskListField(t, listId) {
   const lists = taskLists(),
     chosen = listFor(t || { listId }, lists).id;
-  return `<label>所在清单<select id="tl-list">${lists.map((l) => `<option value="${l.id}" ${chosen === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>
- <label class="tl-check"><input type="checkbox" id="tl-star" ${(t ? t.starred : page === 'projects' && mode === 'star') ? 'checked' : ''}>${icon('star')} 加星标</label>
- <div class="full"><div id="tl-subs">${(t?.subtasks || []).map(subRow).join('')}</div>${tlButton('add-sub', '添加子任务', icon('plus') + '添加子任务', 'tl-link')}</div>`;
+  return `<label>所在清单<select id="tl-list">${lists.map((l) => `<option value="${l.id}" ${chosen === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select></label>`;
+}
+function subtaskFields(t) {
+  return `<div class="full"><div id="tl-subs">${(t?.subtasks || []).map(subRow).join('')}</div>${tlButton('add-sub', '添加子任务', icon('plus') + '添加子任务', 'tl-link')}</div>`;
 }
 function readTaskExtra() {
   return {
@@ -259,13 +264,16 @@ function listDialog(id = '', remove = false) {
  <div class="tl-marks">${['收件箱', '团队', '项目', '文件夹', '阅读'].map((n, i) => `<button aria-label="${n}" data-mark="${i}" aria-pressed="${mark === i}">${listMark(i)}</button>`).join('')}</div>`;
   show(
     remove ? '删除清单' : id ? '编辑清单' : '新建清单',
-    `<div class="tl-fields">${fields}<small id="tl-error" role="status"></small></div>
- <footer><button data-action="close" class="tool">取消</button><button id="tl-confirm" class="tool solid-cta">${remove ? '删除清单' : id ? '保存' : '创建'}</button></footer>`,
+    `<div class="tl-fields">${fields}</div>
+ <footer><small id="tl-error" role="status"></small><button data-action="close" class="tool">取消</button><button id="tl-confirm" class="tool solid-cta">${remove ? '删除清单' : id ? '保存' : '创建'}</button></footer>`,
     'tl-dialog',
   );
   const input = $('#tl-name'),
     confirm = $('#tl-confirm');
-  const error = (message) => ($('#tl-error').textContent = message);
+  const error = (message) => {
+    $('#tl-error').textContent = message;
+    input?.focus();
+  };
   for (const b of $$('.tl-marks button'))
     b.onclick = () => {
       mark = +b.dataset.mark;

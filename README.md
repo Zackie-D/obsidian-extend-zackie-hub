@@ -45,7 +45,8 @@
 
 侧栏前五项依次为「工作台」「待办清单」「工作规划」「思维导图」和「工作文档」。打开「待办清单」后，原有待办都在「我的待办」里。展开卡片底部的「已完成」可以查看历史记录。
 
-- 点击「添加待办」输入标题并回车。点击标题可编辑详情、指定所在清单或添加子任务。星标与 P0、P1、P2 优先级分开设置。
+- 点击「添加待办」输入标题并回车。点击标题可编辑详情、指定所在清单或添加子任务。点击标题旁的星形按钮切换星标，星标与优先级分开设置。
+- 编辑时，标题栏和底部操作栏保持可见。子任务较多或可用高度较小时，上下滚动表单中间的内容。窄屏会将日期分为两行。
 - 在桌面端可以拖动待办。手机端点清单名切换，修改「所在清单」可移动待办。删除有内容的清单时，选择另一份清单接收其中的待办。操作后可点击提示中的「撤销」。
 - 「全部清单」「已加星标」「时间线」和首页看板共用同一份待办。筛选可按执行人、优先级和跟进状态组合使用。
 - 点击侧栏左下角头像，或从「设置中心 → 个人资料 → 更换头像」选择图片。手机也可从「更多 → 更换头像」进入。拖动调整构图，用滑块缩放，保存后生效。可以恢复默认头像。
@@ -128,6 +129,7 @@ npm run package
 - `src/plugin.js` 包含插件入口、索引、视图和交互。`src/view.html` 与 `src/workbench.css` 提供界面。`src/task-lists.js` 与 `src/task-lists.css` 负责待办清单和头像编辑，`src/planning.js` 与 `src/planning.css` 负责工作规划，`src/mindmaps.js` 与 `src/mindmaps.css` 负责思维导图，构建时一同内嵌。
 - 构建将页面内嵌到 `dist/zackie-workbench/main.js`，同时复制 `manifest.json`。可将生成的整个文件夹放入测试库的插件目录。
 - `npm test` 验证空库启动、目录和标签识别、已有数据、并发更新保护和临时 Git 仓库中的双端同步。`npm run package` 会先运行测试，再将两个程序文件打入 ZIP。
+- 可选的弹窗布局测试需要本机可用的 Chrome 和 Playwright。在构建后运行 `node scripts/check-dialogs.cjs`，检查桌面、窄窗口、手机及折叠屏下的滚动区域、下拉框与操作按钮。测试使用内存数据。
 - 发布前同步更新 `package.json`、`manifest.json`、`versions.json` 和 `RELEASE.md`。推送与版本号一致的标签，例如 `1.9.0`。标签不加 `v` 前缀。[发布工作流](.github/workflows/release.yml)会构建、测试并核对上传的文件。
 
 发布文件布局参考 [Obsidian 官方示例插件](https://github.com/obsidianmd/obsidian-sample-plugin#releasing-new-releases)。

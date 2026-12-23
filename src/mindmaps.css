@@ -2307,3 +2307,23 @@ small,
 #canvas .node .attachment .grip {
   cursor: nwse-resize;
 }
+
+#dialog .two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#dialog .two label, #dialog .dh h2 { min-width: 0; overflow-wrap: anywhere; }
+@media (forced-colors: none) {
+  #dialog .db label:not(.pick) > select {
+    appearance: none;
+    padding-inline-end: 38px;
+    background-image: var(--field-chevron);
+    background-repeat: no-repeat;
+    background-size: 16px;
+    background-position: right 12px center;
+    text-overflow: ellipsis;
+  }
+}
+@media (max-width: 400px) {
+  #dialog .two { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-height: 520px) {
+  #dialog :is(.dh, .df) { padding-block: 8px; }
+}

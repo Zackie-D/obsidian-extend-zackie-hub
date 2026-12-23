@@ -1,7 +1,7 @@
 {
   "id": "zackie-workbench",
   "name": "Zackie 工作台",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "minAppVersion": "1.8.0",
   "description": "在工作台管理待办、工作规划和思维导图，浏览文件夹并回看阅读记录。支持桌面、手机和折叠屏。",
   "author": "Zackie",

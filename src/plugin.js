@@ -1658,22 +1658,31 @@ function mount(window, document, data, plugin, desk) {
     show(
       t ? '编辑待办' : '新增待办',
       `<div class="todo-editor">
- <label class="full">待办内容<input id="todoName" type="text" placeholder="接下来要做什么？" maxlength="300" value="${esc(title)}"></label>
- <label class="full">执行人<input id="todoOwner" required list="editOwners" autocomplete="off" placeholder="输入执行人姓名" value="${esc(assignee)}" maxlength="60"></label><datalist id="editOwners">${ownerList(items)}</datalist>
+ <div class="full task-title-field"><label>待办内容<input id="todoName" type="text" placeholder="接下来要做什么？" maxlength="300" value="${esc(title)}"></label>${taskStar(t)}</div>
+ <label>执行人<input id="todoOwner" required list="editOwners" autocomplete="off" placeholder="输入执行人姓名" value="${esc(assignee)}" maxlength="60"></label><datalist id="editOwners">${ownerList(items)}</datalist>
+ ${taskListField(t, listId)}
  <label>优先级<select id="todoPriority">${priorityOptions(chosen)}</select></label>
  <label>跟进状态<select id="todoStatus">${stateOptions(['pending', 'doing', 'done'], t?.status || 'pending')}</select></label>
  <label>开始日期<input type="date" id="todoStart" value="${t?.start || ''}"></label>
  <label>截止日期<input type="date" id="todoDue" value="${due}"></label>
- <label class="full">跟进记录<textarea id="todoNote" placeholder="记录进展、阻塞或下一步" rows="3" maxlength="12000">${esc(t?.note || '')}</textarea></label>
- ${taskExtra(t, listId)}
- <small class="full" id="todoError" role="status">${doneOn(t || {}) ? '完成于 ' + doneOn(t) + '　·　' : ''}随知识库同步</small></div>
- <footer>${t ? '<button class="tool" id="removeTodo">删除</button>' : ''}<span class="spacer"></span><button class="tool" data-action="close">取消</button><button id="commitTodo" class="tool solid-cta">${t ? '保存' : '添加'}</button></footer>`,
+ <label class="full">跟进记录<textarea id="todoNote" placeholder="记录进展、阻塞或下一步" rows="2" maxlength="12000">${esc(t?.note || '')}</textarea></label>
+ ${subtaskFields(t)}
+ ${doneOn(t || {}) ? `<small class="full">完成于 ${doneOn(t)}</small>` : ''}</div>
+ <footer><small id="todoError" role="alert"></small>${t ? '<button class="tool" id="removeTodo">删除</button>' : ''}<span class="spacer"></span><button class="tool" data-action="close">取消</button><button id="commitTodo" class="tool solid-cta">${t ? '保存' : '添加'}</button></footer>`,
       'edit-todo',
     );
     const input = $('#todoName'),
       owner = $('#todoOwner'),
       begin = $('#todoStart'),
       end = $('#todoDue');
+    $('.edit-todo .todo-editor').oninput = () => {
+      $('#todoError').textContent = '';
+      const remove = $('#removeTodo');
+      if (remove?.dataset.armed) {
+        delete remove.dataset.armed;
+        remove.textContent = '删除';
+      }
+    };
     input.focus();
     owner.onfocus = () => owner.select();
     const warn = (s, el) => {
@@ -3630,6 +3639,7 @@ function mount(window, document, data, plugin, desk) {
     const style = document.documentElement.style;
     style.setProperty('--hue', hue);
     style.setProperty('--jewel', swatch);
+    style.setProperty('--button-ink', day);
     style.setProperty('--ink', light ? day : night);
     pageController?.theme();
     paletteButton.title = '选择主题色，当前为' + name;
