@@ -26,10 +26,12 @@ function inline(source, token, replacement) {
 }
 
 const template = inline(await read('src/view.html'), '/* @workbench-css */', await read('src/workbench.css'));
-const planTemplate = inline(template, '/* @planning-css */', await read('src/planning.css'));
+const listTemplate = inline(template, '/* @task-lists-css */', await read('src/task-lists.css'));
+const planTemplate = inline(listTemplate, '/* @planning-css */', await read('src/planning.css'));
 const html = inline(planTemplate, '/* @mindmaps-css */', await read('src/mindmaps.css'));
 assert.doesNotMatch(html, /<script\b/i);
-const planSource = inline(await read('src/plugin.js'), '/* @planning */', await read('src/planning.js'));
+const listsSource = inline(await read('src/plugin.js'), '/* @task-lists */', await read('src/task-lists.js'));
+const planSource = inline(listsSource, '/* @planning */', await read('src/planning.js'));
 const source = inline(planSource, '/* @mindmaps */', await read('src/mindmaps.js'));
 const bundle = inline(source, "require('./view.html')", JSON.stringify(html));
 new Script(bundle, { filename: 'main.js' });

@@ -414,7 +414,55 @@ const accents = {
   coral: ['珊瑚', 12, '#ef7053', '#ac4027', '#ff9e86'],
   amber: ['琥珀', 37, '#db951e', '#8a5400', '#f9c368'],
 };
+const initialLists = [
+  { id: 'inbox', name: '我的待办', mark: 0 },
+  { id: 'team', name: '团队协作', mark: 1 },
+  { id: 'projects', name: '项目跟进', mark: 2 },
+];
+function readLists(value) {
+  if (value === undefined) value = initialLists;
+  if (!Array.isArray(value) || !value.length) throw Error('Invalid task lists');
+  const ids = new Set();
+  return value.map((list) => {
+    if (
+      !list ||
+      typeof list.id !== 'string' ||
+      !/^[a-z0-9-]{1,80}$/i.test(list.id) ||
+      ids.has(list.id) ||
+      typeof list.name !== 'string' ||
+      !list.name.trim() ||
+      list.name.length > 50
+    )
+      throw Error('Invalid task list');
+    ids.add(list.id);
+    return { id: list.id, name: list.name.trim(), mark: [0, 1, 2, 3, 4].includes(list.mark) ? list.mark : 0 };
+  });
+}
+function taskFields(t, fields) {
+  const item = Object.fromEntries(
+    fields.filter((k) => ['number', 'string', 'boolean'].includes(typeof t[k])).map((k) => [k, t[k]]),
+  );
+  if (typeof t.listId === 'string' && /^[a-z0-9-]{1,80}$/i.test(t.listId)) item.listId = t.listId;
+  if (t.starred === true) item.starred = true;
+  if (Array.isArray(t.subtasks) && t.subtasks.length) {
+    item.subtasks = t.subtasks.map((sub) => {
+      if (!sub || typeof sub.name !== 'string' || !sub.name.trim()) throw Error('Invalid subtask');
+      return { name: sub.name, done: sub.done === true };
+    });
+  }
+  return item;
+}
+function safeProfileImage(src) {
+  return typeof src === 'string' &&
+    src.length <= 640000 &&
+    /^data:image\/(?:webp|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(src)
+    ? src
+    : '';
+}
+
 const defaults = {
+  profileImage: '',
+  todoLists: initialLists,
   schema: 1,
   accent: 'emerald',
   personalTodos: [],
@@ -433,6 +481,8 @@ function workbenchData(input) {
   if (!input || input.schema !== 1 || !Array.isArray(input.personalTodos) || !Array.isArray(input.events))
     throw Error('Invalid workbench data');
   const s = { ...defaults };
+  s.todoLists = readLists(input.todoLists);
+  s.profileImage = safeProfileImage(input.profileImage);
   if (typeof input.accent === 'string' && Object.hasOwn(accents, input.accent)) s.accent = input.accent;
   for (const k of ['light', 'wide', 'compact', 'pause']) {
     if (typeof input[k] === 'boolean') s[k] = input[k];
@@ -460,9 +510,7 @@ function workbenchData(input) {
   s.personalTodos = input.personalTodos.map((t) => {
     if (!t || typeof t.name !== 'string' || typeof t.id !== 'string' || !/^[a-z0-9-]+$/i.test(t.id))
       throw Error('Invalid todo');
-    return Object.fromEntries(
-      fields.filter((k) => ['number', 'string', 'boolean'].includes(typeof t[k])).map((k) => [k, t[k]]),
-    );
+    return taskFields(t, fields);
   });
   if (new Set(s.personalTodos.map((t) => t.id)).size !== s.personalTodos.length)
     throw Error('Duplicate todo id');
@@ -938,7 +986,7 @@ module.exports = class Workbench extends Plugin {
     }
     return this.shared[key] ?? fallback;
   }
-  put(key, value) {
+  put(key, value, lists) {
     if (key === 'usage' || key === 'shareSummary') {
       if (!value) this.pendingSummary = null;
       try {
@@ -950,9 +998,14 @@ module.exports = class Workbench extends Plugin {
     }
     if (this.blocked || this.readUnavailable || key === 'schema' || !Object.hasOwn(defaults, key))
       return false;
-    if (this.shared[key] === value) return true;
+    if (this.shared[key] === value && lists === undefined) return true;
+    // Save a list change and its task assignments in one guarded disk write.
     const before = this.shared,
-      next = workbenchData({ ...before, [key]: value });
+      next = workbenchData({
+        ...before,
+        [key]: value,
+        ...(key === 'personalTodos' && lists ? { todoLists: lists } : {}),
+      });
     this.shared = next;
     // Serialize writes. A pull or an unresolved Git conflict must not be
     // overwritten by an event from a tab that still has the previous state.
@@ -1068,10 +1121,10 @@ function mount(window, document, data, plugin, desk) {
   const displayPath = (p) => p;
   const nav = [
     ['home', 'home', '工作台'],
-    ['projects', 'list-checks', '待办总览'],
-    ['library', 'folder', '工作文档'],
+    ['projects', 'list-checks', '待办清单'],
     ['planning', 'chart-no-axes-gantt', '工作规划'],
     ['mindmaps', 'git-fork', '思维导图'],
+    ['library', 'folder', '工作文档'],
     ['galaxy', 'orbit', '星系视图'],
     ['inbox', 'book-open', '待读清单'],
     ['settings', 'gear', '设置中心'],
@@ -1459,13 +1512,15 @@ function mount(window, document, data, plugin, desk) {
     timeline(all);
     if (page === 'projects') overview(true);
   }
-  function saveTodos(items) {
-    if (plugin.put('personalTodos', items) === false) {
+  function saveTodos(items, lists) {
+    const before = taskSnapshot();
+    if (plugin.put('personalTodos', items, lists) === false) {
       const msg = '无法保存待办，请检查工作台数据文件和 Git 合并状态。';
       if ($('#todoError') && modal.open) $('#todoError').textContent = msg;
       else toast(msg);
       return false;
     }
+    if (page === 'projects') rememberTasks(before);
     return true;
   }
   function setStatus(t, status) {
@@ -1498,7 +1553,7 @@ function mount(window, document, data, plugin, desk) {
     setStatus(item, status);
     if (!saveTodos(all)) return;
     renderTodos();
-    toast(
+    taskNotice(
       status === 'done'
         ? '已完成，可在「已完成」中恢复'
         : status === 'doing'
@@ -1506,6 +1561,7 @@ function mount(window, document, data, plugin, desk) {
           : '已恢复到待开始',
     );
   }
+
   function commitTodo(id, fields, quick = false) {
     const all = readTodos(),
       existing = all.find((t) => t.id === id);
@@ -1524,6 +1580,12 @@ function mount(window, document, data, plugin, desk) {
     Object.assign(item, values, { important: values.priority === 'P0' });
     if (!existing) all.unshift(item);
     if (!saveTodos(all)) return;
+    if (page === 'projects') {
+      if (tlQuick?.id === item.listId) tlQuick = null;
+      if (item.done) openCompleted.add(listFor(item).id);
+      if (mode === 'star' && !item.starred) mode = 'list';
+      selectedList = listFor(item).id;
+    }
     if (boardPriority !== 'all' && boardPriority !== item.priority) boardPriority = 'all';
     if (!matches(item, todoView)) todoView = 'all';
     if (page === 'projects' && !inOverview(item)) {
@@ -1536,7 +1598,7 @@ function mount(window, document, data, plugin, desk) {
     renderTodos();
     const line = $(
       page === 'projects' ? '#page [data-edit="' + item.id + '"]' : '#todoList [data-edit="' + item.id + '"]',
-    )?.closest('.todo-line,.overview-row,.plan-line');
+    )?.closest('.todo-line,.tl-task,.plan-line');
     line?.scrollIntoView({ block: 'nearest' });
     if (line && !reduced.matches)
       line.animate(
@@ -1546,7 +1608,8 @@ function mount(window, document, data, plugin, desk) {
         ],
         { duration: 420 },
       );
-    if (quick) $('#quickTitle').focus();
+    if (page === 'projects') taskNotice(existing ? '待办已更新' : '待办已添加');
+    else if (quick) $('#quickTitle').focus();
   }
   function quickAdd() {
     const name = $('#quickTitle').value.trim(),
@@ -1581,7 +1644,7 @@ function mount(window, document, data, plugin, desk) {
       quickAdd();
     }
   };
-  function composeTodo(id = null) {
+  function composeTodo(id = null, listId = '', draftTitle = '') {
     const items = readTodos(),
       t = items.find((t) => t.id === id),
       inHome = page === 'home';
@@ -1589,8 +1652,9 @@ function mount(window, document, data, plugin, desk) {
     const chosen =
       t?.priority || (inHome ? $('#quickPriority').value : overviewP === 'all' ? 'P1' : overviewP);
     const assignee = t?.assignee || (inHome ? $('#quickOwner').value.trim() : ownerFilter) || defaultOwner;
-    const title = t?.name ?? (inHome ? $('#quickTitle').value : '');
-    const due = t?.due ?? (inHome && todoView === 'today' ? todayKey() : '');
+    const title = t?.name ?? (inHome ? $('#quickTitle').value : draftTitle);
+    const due = t?.due ?? ((inHome ? todoView : scope) === 'today' ? todayKey() : '');
+    const originalLists = taskLists();
     show(
       t ? '编辑待办' : '新增待办',
       `<div class="todo-editor">
@@ -1601,6 +1665,7 @@ function mount(window, document, data, plugin, desk) {
  <label>开始日期<input type="date" id="todoStart" value="${t?.start || ''}"></label>
  <label>截止日期<input type="date" id="todoDue" value="${due}"></label>
  <label class="full">跟进记录<textarea id="todoNote" placeholder="记录进展、阻塞或下一步" rows="3" maxlength="12000">${esc(t?.note || '')}</textarea></label>
+ ${taskExtra(t, listId)}
  <small class="full" id="todoError" role="status">${doneOn(t || {}) ? '完成于 ' + doneOn(t) + '　·　' : ''}随知识库同步</small></div>
  <footer>${t ? '<button class="tool" id="removeTodo">删除</button>' : ''}<span class="spacer"></span><button class="tool" data-action="close">取消</button><button id="commitTodo" class="tool solid-cta">${t ? '保存' : '添加'}</button></footer>`,
       'edit-todo',
@@ -1622,7 +1687,17 @@ function mount(window, document, data, plugin, desk) {
       for (const el of [begin, end])
         if (!el.validity.valid || (el.value && !validDate(el.value))) return warn('请检查日期', el);
       if (begin.value && end.value && begin.value > end.value) return warn('截止日期不能早于开始日期', end);
+      if (
+        !same(originalLists, taskLists()) ||
+        (t &&
+          !same(
+            t,
+            readTodos().find((v) => v.id === id),
+          ))
+      )
+        return warn('这条待办或清单已经更新，请重新打开', input);
       commitTodo(id, {
+        ...readTaskExtra(),
         name: input.value.trim(),
         assignee: owner.value.trim(),
         priority: $('#todoPriority').value,
@@ -1647,9 +1722,17 @@ function mount(window, document, data, plugin, desk) {
           b.textContent = '确认删除';
           return;
         }
+        if (
+          !same(
+            t,
+            readTodos().find((v) => v.id === id),
+          )
+        )
+          return warn('这条待办已经更新，请重新打开', input);
         if (saveTodos(readTodos().filter((o) => o.id !== id))) {
           modal.close();
           renderTodos();
+          if (page === 'projects') taskNotice('待办已删除');
         }
       };
   }
@@ -2541,7 +2624,7 @@ function mount(window, document, data, plugin, desk) {
     $('#source').textContent = unscheduled ? '未排期 ' + unscheduled : '';
     timelineResize.disconnect();
     cal.innerHTML = `<button class="time-corner" data-total="${list.length}" aria-controls="timelineRows" disabled><span>${list.length} 项待办</span>${icon('down')}</button><div class="dates">${calendarDays(start, range)}</div>
- <div id="timelineRows" class="scroll-rows" role="region" tabindex="0" aria-label="上下滚动查看全部待办排期">${list.map(({ t, p }) => `<button class="lane-name" data-edit="${t.id}" title="${esc(t.name + ' · ' + t.assignee)}">${badge(t)}<span class="trunc">${esc(t.name)}</span><small class="trunc">${esc(t.assignee)}</small></button><div class="lane">${timelineCell(t, p, start)}</div>`).join('') || '<button class="no-lane" data-openview="all">暂无待办，查看待办总览 →</button>'}</div>
+ <div id="timelineRows" class="scroll-rows" role="region" tabindex="0" aria-label="上下滚动查看全部待办排期">${list.map(({ t, p }) => `<button class="lane-name" data-edit="${t.id}" title="${esc(t.name + ' · ' + t.assignee)}">${badge(t)}<span class="trunc">${esc(t.name)}</span><small class="trunc">${esc(t.assignee)}</small></button><div class="lane">${timelineCell(t, p, start)}</div>`).join('') || '<button class="no-lane" data-openview="all">暂无待办，查看待办清单 →</button>'}</div>
  ${start <= 0 && start + range > 0 && current.length ? '<i class="now-line"></i>' : ''}`;
     const rows = $('#timelineRows'),
       corner = $('.time-corner');
@@ -2570,6 +2653,10 @@ function mount(window, document, data, plugin, desk) {
     (overviewP === 'all' || overviewP === t.priority) &&
     (!ownerFilter || t.assignee === ownerFilter);
   function openOverview(status = 'all') {
+    selectedList = '';
+    tlQuick = null;
+    openCompleted.clear();
+    listSort = 'manual';
     scope = status;
     overviewP = 'all';
     ownerFilter = '';
@@ -2577,40 +2664,9 @@ function mount(window, document, data, plugin, desk) {
     overviewOffset = 0;
     navigate('projects');
   }
-  function summaryCards(items) {
-    const cards = ['all', ...priorities];
-    return `<div class="priority-strip">${cards
-      .map((p) => {
-        const list = items.filter((t) => p === 'all' || p === t.priority),
-          total = list.length,
-          done = list.filter((t) => t.done).length,
-          late = list.filter(isLate).length;
-        return `<button class="summary-card glass ${p}" data-tier="${p}" aria-pressed="${overviewP === p}">
-   <span class="pair">${p === 'all' ? '全部待办' : badge({ priority: p })}<small>${late ? late + ' 项逾期' : total ? '已完成 ' + done + ' 项' : '暂无待办'}</small></span>
-   <span class="pair"><strong>${total}<small> 项</small></strong><small>${total ? Math.round((done / total) * 100) + '%' : '—'}</small></span>
-   <span class="summary-track"><i style="width:${total ? (done / total) * 100 : 0}%"></i></span></button>`;
-      })
-      .join('')}</div>`;
-  }
+  /* @task-lists */
   const rowName = (t) =>
     `<div class="todo-ident">${todoCheck(t)}<button data-edit="${t.id}" class="trunc overview-name" title="${esc(t.name)}"><strong class="trunc">${esc(t.name)}</strong>${t.note ? '<small class="trunc">' + esc(t.note) + '</small>' : ''}</button></div>`;
-  function listRows(list) {
-    return `<div class="overview-scroll"><div class="overview-grid">
- <div class="overview-row over-head"><span>待办内容</span><span>优先级</span><span>执行人</span><span>跟进状态</span><span>截止日期</span><span>完成日期</span><span></span></div>
- ${list
-   .map(
-     (t) => `<div class="overview-row">
- ${rowName(t)}
- <div><select data-levelid="${t.id}" class="level ${t.priority}" aria-label="优先级">${priorityOptions(t.priority)}</select></div>
- <button class="owner-cell" data-edit="${t.id}" title="${esc(t.assignee)}"> <i>${esc(Array.from(t.assignee)[0].toUpperCase())}</i><span class="trunc">${esc(t.assignee)}</span></button>
- <div><select aria-label="跟进状态" class="flow-status ${t.status}" data-statusid="${t.id}">${stateOptions(['pending', 'doing', 'done'], t.status)}</select></div>
- <button data-edit="${t.id}" class="cell-date ${isLate(t) ? 'past' : ''}">${isLate(t) ? '逾期 · ' : ''}${t.due || '设置日期'}</button>
- <small>${doneOn(t) || '—'}</small>
- <button class="bare" aria-label="编辑待办" data-edit="${t.id}">${icon('pencil')}</button>
- </div>`,
-   )
-   .join('')}</div></div>`;
-  }
   function planRows(list) {
     const start = overviewOffset - Math.floor(zoom * 0.38);
     return `<div class="plan-header">${shift(overviewOffset).getFullYear()} 年 ${shift(overviewOffset).getMonth() + 1} 月
@@ -2636,59 +2692,18 @@ function mount(window, document, data, plugin, desk) {
    })
    .join('')}</div></div>`;
   }
-  function overview(keep = false) {
-    const prev = $('.overview-scroll'),
-      top = keep ? prev?.scrollTop || 0 : 0,
-      left = keep ? prev?.scrollLeft || 0 : 0;
-    const items = readTodos(),
-      owners = ownersOf(items);
-    lastTodos = JSON.stringify(items);
-    if (!owners.includes(ownerFilter)) ownerFilter = '';
-    const list = sortTodos(items.filter(inOverview));
-    const choices = owners
-      .map((x) => `<option value="${esc(x)}" ${x === ownerFilter ? 'selected' : ''}>${esc(x)}</option>`)
-      .join('');
-    $('#page').innerHTML = `<div class="section-tools manage-bar">
- ${switcher(
-   [
-     ['list', '列表'],
-     ['plan', '时间线'],
-   ],
-   'display',
-   mode,
- )}
- <div class="spacer"></div><button class="add-personal" data-action="compose">${icon('plus')} 新增待办</button></div>
- ${summaryCards(ownerFilter ? items.filter((t) => t.assignee === ownerFilter) : items)}
- <section class="overview-sheet glass">
- <div class="manage-tools"><h2>${overviewP === 'all' ? '全部待办' : overviewP + ' 待办'} <small>${list.length} 项</small></h2><div class="spacer"></div>
- <select aria-label="按执行人筛选" id="filterOwner"><option value="">全部执行人</option>${choices}</select>
- <select aria-label="按状态筛选" id="filterScope">${stateOptions(['all', 'open', 'pending', 'doing', 'done', 'today', 'late', 'undated'], scope).replace('>全部<', '>全部状态<').replace('>今天<', '>今天到期<')}</select>
- <button class="tool" data-action="sort">${icon('sort')}${sorts[todoOrder] || '排序'}</button></div>
- ${list.length ? (mode === 'plan' ? planRows(list) : listRows(list)) : `<div class="nothing">${icon('list-checks')}<h3>${items.length ? '没有符合条件的待办' : '还没有待办记录'}</h3>${items.length ? toolbarBtn('清除筛选', 'reset-filters') : toolbarBtn('新增待办', 'compose', 'plus')}</div>`}
- </section>`;
-    const area = $('.overview-scroll');
-    if (area) {
-      area.scrollTop = top;
-      area.scrollLeft = left;
-    }
-  }
   document.addEventListener('change', (e) => {
     const el = e.target,
       d = el.dataset;
-    if (el.id === 'filterScope') {
-      scope = el.value;
-      overview();
-    } else if (el.id === 'filterOwner') {
-      ownerFilter = el.value;
-      overview();
-    } else if (d.statusid) changeTodo(d.statusid, el.value);
-    else if (d.levelid) {
-      const all = readTodos(),
-        item = all.find((t) => t.id === d.levelid);
-      if (!item || !priorities.includes(el.value)) return;
-      item.priority = el.value;
-      item.important = el.value === 'P0';
-      if (saveTodos(all)) renderTodos();
+    if (d.levelid && priorities.includes(el.value)) {
+      patchTask(
+        d.levelid,
+        (t) => {
+          t.priority = el.value;
+          t.important = el.value === 'P0';
+        },
+        '优先级已更新',
+      );
     }
   });
 
@@ -3362,8 +3377,8 @@ function mount(window, document, data, plugin, desk) {
     const items = readTodos();
     show(
       '待办与资料',
-      `<p>工作台和待办总览共用 ${items.length} 条待办。待办保存在当前库的插件目录，是否同步取决于你的同步设置。</p><p>未完成包含待开始和进行中。超过截止日仍未完成的待办计入逾期。时间线显示填写的日期，未设置日期但已完成的待办按实际完成日展示。</p>
- ${option('data-openview="all"', 'list-checks', '待办总览', items.length + ' 项')}${option('data-action="reload"', 'refresh', '刷新知识库索引', docs.length + ' 篇笔记')}`,
+      `<p>工作台和待办清单共用 ${items.length} 条待办。待办保存在当前库的插件目录，是否同步取决于你的同步设置。</p><p>未完成包含待开始和进行中。超过截止日仍未完成的待办计入逾期。时间线显示填写的日期，未设置日期但已完成的待办按实际完成日展示。</p>
+ ${option('data-openview="all"', 'list-checks', '待办清单', items.length + ' 项')}${option('data-action="reload"', 'refresh', '刷新知识库索引', docs.length + ' 篇笔记')}`,
     );
   }
   function reviewList() {
@@ -3418,6 +3433,7 @@ function mount(window, document, data, plugin, desk) {
     $('#page').innerHTML =
       `<section class="settings glass"><h2>外观</h2><div class="samples">${['黑晶玻璃', '冰晶玻璃'].map((n, i) => `<button data-skin="${i}" class="${light === !!i ? 'picked' : ''}"><div class="sample skin-${i}"><i></i><i></i><i></i><i></i></div>${n} ${light === !!i ? icon('check') : ''}</button>`).join('')}</div>
  <h2>主题色</h2>${swatches()}
+ <h2>个人资料</h2>${option('data-action="profile-photo"', 'camera', '更换头像', plugin.get('profileImage', '') ? '自定义' : '默认')}
  <h2>工作台</h2>${option('data-action="autoplay"', 'pulse', '文件夹自动轮换', pause ? '已关闭' : '已开启') + (mobile ? '' : option('data-action="layout"', 'list', '默认看板布局', $('.board').classList.contains('wide') ? '待办列表' : '玻璃文件夹'))}
  <h2>数据与同步</h2>${option('data-action="search"', 'search', omni() ? 'Omnisearch 全文搜索' : '标题、路径与标签搜索', '⌘ K')}
  ${option('data-action="sources"', 'clip', '待办与资料', readTodos().length + ' 项待办')}
@@ -3498,7 +3514,20 @@ function mount(window, document, data, plugin, desk) {
       if (['tasks', 'all'].includes(searchScope))
         hits.unshift(
           ...readTodos()
-            .filter((t) => match([t.name, t.assignee, t.priority, t.note, states[t.status], t.due].join(' ')))
+            .filter((t) =>
+              match(
+                [
+                  t.name,
+                  t.assignee,
+                  t.priority,
+                  t.note,
+                  states[t.status],
+                  t.due,
+                  listFor(t).name,
+                  ...(t.subtasks || []).map((s) => s.name),
+                ].join(' '),
+              ),
+            )
             .map((t) => [
               t.name,
               t.priority + ' · ' + t.assignee + ' · ' + states[t.status],
@@ -3683,6 +3712,9 @@ function mount(window, document, data, plugin, desk) {
       case 'back-library':
         navigate('library');
         break;
+      case 'profile-photo':
+        changeProfile();
+        break;
       case 'quick-add':
         quickAdd();
         break;
@@ -3732,6 +3764,7 @@ function mount(window, document, data, plugin, desk) {
           ['data-action="history"', 'clock', '最近阅读'],
           ['data-action="report"', 'book', data.report ? '周报' : '最近更新'],
           ['data-action="alerts"', 'bell', '待办提醒'],
+          ['data-action="profile-photo"', 'camera', '更换头像'],
           ['data-nav="settings"', 'gear', '设置中心'],
         ];
         show('更多', links.map((args) => option(...args)).join(''), 'mobile-more');
@@ -3920,8 +3953,10 @@ function mount(window, document, data, plugin, desk) {
       return;
     }
     const d = el.dataset;
-    if (d.choice) {
+    if (d.tl) taskAction(el);
+    else if (d.choice) {
       hidePopup();
+      if (d.choice.startsWith('tl:')) return taskAction({ dataset: { tl: d.choice.slice(3) } });
       const [type, val] = d.choice.split(':');
       if (type === 'o') {
         todoOrder = val;
@@ -3950,14 +3985,13 @@ function mount(window, document, data, plugin, desk) {
       renderTodos();
     } else if (d.toggle) changeTodo(d.toggle);
     else if (d.stepid) changeTodo(d.stepid, 'step');
-    else if (d.tier) {
-      overviewP = overviewP === d.tier ? 'all' : d.tier;
-      overview();
-    } else if (d.display) {
+    else if (d.display) {
       mode = d.display;
       overview();
-    } else if (d.edit) composeTodo(d.edit);
-    else if (d.duration === '1') inspectDay({ dataset: { datum: 0, kind: 'tokens' } });
+    } else if (d.edit) {
+      composeTodo(d.edit);
+      if (d.field === 'todoOwner' || d.field === 'todoDue') $('#' + d.field)?.focus();
+    } else if (d.duration === '1') inspectDay({ dataset: { datum: 0, kind: 'tokens' } });
     else if (d.duration) {
       durationDays = +d.duration;
       plugin.put('durationDays', durationDays);
@@ -4187,6 +4221,7 @@ function mount(window, document, data, plugin, desk) {
     button.setAttribute('aria-label', button.title);
   }
   function applyPreferences() {
+    paintProfile();
     showUsed = plugin.get('showUsed', false);
     heatMode = plugin.get('heatMode', 0);
     durationDays = plugin.get('durationDays', 30);
