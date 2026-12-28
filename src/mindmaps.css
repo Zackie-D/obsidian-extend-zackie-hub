@@ -2327,3 +2327,55 @@ small,
 @media (max-height: 520px) {
   #dialog :is(.dh, .df) { padding-block: 8px; }
 }
+
+/* Keep canvas commands in the editor. Compact the library independently. */
+:host(.is-handheld) .shelf {
+  padding: 0 2px 16px;
+}
+:host(.is-handheld) .libtop {
+  margin: 0 0 10px;
+  gap: 4px;
+}
+:host(.is-handheld) .libtop .tabs {
+  padding: 3px;
+}
+:host(.is-handheld) .libtop .tabs button {
+  height: 38px;
+}
+:host(.is-handheld) .libtop .ico {
+  min-width: 40px;
+  min-height: 40px;
+}
+:host(.is-handheld) .gallery {
+  gap: 10px;
+}
+:host(.is-handheld) .sectionTitle {
+  margin: 17px 0 8px;
+}
+:host(.is-handheld) .sectionTitle h2 {
+  font-size: 16px;
+}
+:host(.is-handheld) .quick {
+  gap: 9px;
+}
+:host(.is-handheld) .quickCard {
+  padding: 9px;
+  gap: 8px;
+  min-height: 54px;
+}
+@media (min-width: 620px) {
+  :host(.is-handheld) .quick {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  :host(.is-handheld) .quickCard > svg:last-child {
+    display: none;
+  }
+  :host(.is-handheld) .gallery.cards {
+    grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
+  }
+}
+@media (max-width: 370px) {
+  :host(.is-handheld) .libtop .tabs button {
+    padding-inline: 7px;
+  }
+}

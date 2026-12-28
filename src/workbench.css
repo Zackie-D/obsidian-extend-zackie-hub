@@ -7943,9 +7943,6 @@ html.handheld:root:has(#app) {
   }
 }
 @media (max-height: 480px) {
-  .handheld #app.sub {
-    min-height: 470px;
-  }
   .handheld #app #todoList {
     max-height: 220px;
   }
@@ -9847,4 +9844,308 @@ html:not(.light) #app .head .mind-new{color:#11141b}
 @media(max-height:950px){
  #app #rail #nav:has([data-nav=mindmaps]){gap:clamp(4px,1vh,12px);margin-top:clamp(1rem,3vh,3rem)}
  #app #rail #nav:has([data-nav=mindmaps]) .entry{height:clamp(38px,5.5vh,52px)}
+}
+
+/* Handheld pages share one safe-area inset. Layout follows the active leaf,
+   including fold/unfold and the reduced viewport with a software keyboard. */
+html.handheld:root:has(#app) {
+  --dock: calc(58px + env(safe-area-inset-bottom, 0px));
+}
+.handheld #mobileDock {
+  padding-block: 3px calc(4px + env(safe-area-inset-bottom, 0px));
+}
+.handheld #app.sub,
+.handheld #app.sub:has(.galaxy-tools, .galaxy-empty, #planner, #mindmaps) {
+  grid-template-rows: 46px minmax(0, 1fr);
+  row-gap: 6px;
+  padding-block: 6px calc(var(--dock) + 8px);
+}
+.handheld #app.sub #page {
+  gap: 7px;
+}
+.handheld #app:not(.sub) {
+  padding-block: 6px calc(var(--dock) + 8px);
+  row-gap: 7px;
+  grid-template-areas: 'head' 'stats' 'filters' 'tasks' 'deck' 'caption' 'recent' 'time' 'read';
+  grid-template-rows: 46px 72px 44px auto clamp(128px, 36vw, 177px) 38px auto 244px 156px;
+}
+/* The task filters already label the board on the cover display. Keep its
+   heading available to screen readers without dedicating a row to it. */
+.handheld #app:not(.sub) .board > h2 {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  margin: 0;
+}
+.handheld #app:not(.sub) #tasks #todoList .todo-line {
+  padding-block: 5px;
+  min-height: 58px;
+}
+.handheld #app:not(.sub) #tasks #todoList {
+  max-height: 236px;
+}
+.handheld #app #tasks .capture-panel {
+  padding-block: 4px 6px;
+}
+@media (max-width: 619px) and (min-height: 820px) {
+  .handheld #app:not(.sub) #tasks #todoList {
+    max-height: 295px;
+  }
+}
+@media (max-width: 619px) and (max-height: 520px) {
+  .handheld #app:not(.sub) #tasks #todoList {
+    max-height: 177px;
+  }
+}
+@media (max-width: 350px) {
+  .handheld #app :is(.mind-open, .planning-open) #date {
+    display: none;
+  }
+}
+.handheld #app .head .title {
+  min-width: 0;
+}
+@media (max-width: 820px) {
+  .handheld #app .head.planning-open .plan-search:not(:focus-within) {
+    width: 44px;
+    flex: 0 0 44px;
+    padding: 0;
+  }
+  .handheld #app .head.planning-open .plan-search:not(:focus-within) input {
+    width: 1px;
+  }
+}
+@media (max-width: 410px) {
+  .handheld #app .head:is(.mind-open, .planning-open) .pocket-brand {
+    display: none;
+  }
+}
+@media (min-width: 620px) {
+  /* A bounded track keeps the carousel and task height independent of the backlog. */
+  .handheld #app:not(.sub) {
+    grid-template-areas: 'head head' 'stats stats' 'filters deck' 'tasks deck'
+                         'tasks caption' 'tasks recent' 'tasks read' 'time time';
+    grid-template-rows: 46px 84px 44px clamp(110px, 16dvh, 170px) 38px 104px 138px 244px;
+    column-gap: 12px;
+    grid-template-columns: minmax(0, 47fr) minmax(0, 53fr);
+  }
+  .handheld #app:not(.sub) .board #tasks {
+    min-height: 0;
+    height: 100%;
+  }
+  .handheld #app:not(.sub) #tasks #todoList {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .handheld #app #recent .pair {
+    min-height: 36px;
+  }
+}
+@media (min-width: 620px) and (max-width: 740px) {
+  .handheld #app .board .toolbar {
+    gap: 3px;
+  }
+  .handheld #app .toolbar #tabs button {
+    font-size: 12px;
+    min-width: 0;
+  }
+}
+
+/* Collection tools should never push a lone search or sort action below
+   the title. Icon buttons retain their accessible names and touch areas. */
+.handheld #app #page .section-tools {
+  flex: none;
+  flex-wrap: nowrap;
+  gap: 5px;
+  min-height: 40px;
+}
+.handheld #app #page .section-tools :is(h2, small, .breadcrumbs) {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.handheld #app #page .section-tools .tool {
+  min-height: 40px;
+  padding-inline: 10px;
+  flex: none;
+}
+.handheld #app #page .section-tools [data-action=todo-filter] {
+  max-width: 35%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+@media (max-width: 619px) {
+  .handheld #app #page .section-tools .breadcrumbs {
+    display: none;
+  }
+  .handheld #app #page .section-tools .tool:is([data-action=libsearch], [data-action=galaxy-reset], [data-action=galaxy-find]) {
+    font-size: 0;
+    gap: 0;
+    width: 42px;
+    padding: 0;
+  }
+  .handheld #app #page .section-tools .tool .ico {
+    width: 17px;
+    height: 17px;
+    flex-shrink: 0;
+  }
+  .handheld #app #page .section-tools .tool {
+    font-size: 12px;
+    gap: 4px;
+    padding-inline: 7px;
+  }
+  .handheld #app #page .tree {
+    padding: 5px 8px;
+    gap: 4px;
+  }
+  .handheld #app #page .tree:empty {
+    display: none;
+  }
+}
+@media (max-width: 360px) {
+  .handheld #app #page .section-tools .tool:is([data-action=routes], [data-action=reviews], [data-action=todo-sort]) {
+    font-size: 0;
+    gap: 0;
+    width: 40px;
+    padding: 0;
+  }
+}
+.handheld #app #page .library .catalog > .pair {
+  padding: 4px 12px;
+  min-height: 48px;
+  gap: 4px;
+}
+.handheld #app #page .library .catalog .flat {
+  min-height: 38px;
+}
+.handheld #app #page .library .doc-entry {
+  padding: 9px 12px;
+  gap: 2px;
+}
+.handheld #app #page .doc-entry :is(small, span) {
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.handheld #app #page .masonry {
+  column-gap: 10px;
+}
+.handheld #app #page .note-card {
+  padding: 13px 15px 6px;
+  border-radius: 16px;
+  margin-bottom: 10px;
+}
+.handheld #app #page .note-card .pair > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.handheld #app #page .note-card .pair > small {
+  flex: none;
+}
+.handheld #app #page .note-title {
+  margin-block: 3px;
+  min-height: 40px;
+  line-height: 1.45;
+  font-size: 16px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.handheld #app #page .note-card p:empty {
+  display: none;
+}
+.handheld #app #page .note-card footer {
+  margin-top: 4px;
+  padding-top: 2px;
+  gap: 5px;
+}
+.handheld #app #page .note-card footer button,
+.handheld #app #page .galaxy-empty button {
+  min-height: 40px;
+}
+.handheld #app #page .settings {
+  padding: 12px 15px 18px;
+}
+.handheld #app #page .settings h2 {
+  font-size: 15px;
+  margin-block: 16px 7px;
+}
+.handheld #app #page .settings-columns > div:first-child h2:first-child {
+  margin-top: 0;
+}
+.handheld #app #page .settings :is(.samples, .swatches) {
+  gap: 6px;
+  margin: 0;
+}
+.handheld #app #page .settings .sample {
+  height: 48px;
+  margin-bottom: 5px;
+}
+.handheld #app #page .settings .samples button {
+  padding: 7px;
+}
+.handheld #app #page .settings .swatches button {
+  padding: 6px 2px;
+  gap: 4px;
+  min-height: 44px;
+}
+.handheld #app #page .settings .option {
+  padding-block: 6px;
+  min-height: 44px;
+}
+@media (min-width: 620px) {
+  .handheld #app #page .settings {
+    padding: 16px 20px;
+  }
+  .handheld #page .settings-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 18px;
+    max-width: 100%;
+  }
+  .handheld #page .settings-columns > div + div {
+    border-left: 1px solid var(--line);
+    padding-left: 18px;
+  }
+  .handheld #app #page .settings h2:first-child {
+    margin-top: 0;
+  }
+  .handheld #app #page .settings .swatches {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-height: 540px) {
+  html.handheld:root:has(#app) {
+    --dock: calc(48px + env(safe-area-inset-bottom, 0px));
+  }
+  .handheld #mobileDock button {
+    flex-direction: row;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .handheld #app .head #date {
+    display: none;
+  }
+  .handheld #app.sub,
+  .handheld #app.sub:has(.galaxy-tools, .galaxy-empty, #planner, #mindmaps) {
+    padding-block: 2px calc(var(--dock) + 4px);
+    row-gap: 3px;
+    grid-template-rows: 44px minmax(0, 1fr);
+  }
+  .handheld #app:not(.sub) {
+    padding-top: 2px;
+    row-gap: 4px;
+  }
+  .handheld #app #page .galaxy-empty {
+    overflow: auto;
+  }
 }

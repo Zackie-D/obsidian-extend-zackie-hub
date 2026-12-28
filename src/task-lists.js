@@ -382,10 +382,11 @@ function listColumn(l, tasks) {
     open = tasks.filter((t) => !t.done);
   const expanded = scope === 'done' || openCompleted.has(l.id);
   const quick = tlQuick?.id === l.id;
+  const add = tlButton('quick:' + l.id, '添加待办到' + l.name, icon('plus') + (mobile ? '' : '添加待办'), 'tl-add');
   return `<section class="tl-list" data-list="${l.id}" aria-label="${esc(l.name)}">
  <div class="tl-head">${listMark(l.mark)}<h2 class="trunc" title="${esc(l.name)}">${esc(l.name)}</h2><span>${open.length}</span>
- ${tlButton('menu:' + l.id, '清单选项 · ' + l.name, icon('more'), 'tl-menu')}</div>
- ${quick ? `<div class="tl-new"><input maxlength="300" placeholder="输入待办，回车保存" aria-label="待办标题" value="${esc(tlQuick.text)}">${tlButton('detail:' + l.id, '设置日期和详情', icon('calendar-plus'))}${tlButton('save:' + l.id, '保存待办', icon('check'))}${tlButton('cancel', '取消添加', icon('x'))}</div>` : tlButton('quick:' + l.id, '添加待办到' + l.name, icon('plus') + '添加待办', 'tl-add')}
+ ${mobile && !quick ? add : ''}${tlButton('menu:' + l.id, '清单选项 · ' + l.name, icon('more'), 'tl-menu')}</div>
+ ${quick ? `<div class="tl-new"><input maxlength="300" placeholder="输入待办，回车保存" aria-label="待办标题" value="${esc(tlQuick.text)}">${tlButton('detail:' + l.id, '设置日期和详情', icon('calendar-plus'))}${tlButton('save:' + l.id, '保存待办', icon('check'))}${tlButton('cancel', '取消添加', icon('x'))}</div>` : mobile ? '' : add}
  ${open.map(listTask).join('')}
  ${done.length ? `<div class="tl-done">${scope === 'done' ? '' : tlButton('completed:' + l.id, expanded ? '收起已完成' : '展开已完成', icon(expanded ? 'down' : 'right') + '已完成　' + done.length, 'tl-fold', 'aria-expanded="' + expanded + '"')}${expanded ? done.map(listTask).join('') : ''}</div>` : ''}
  </section>`;

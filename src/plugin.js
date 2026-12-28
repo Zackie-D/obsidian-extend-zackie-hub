@@ -1225,7 +1225,7 @@ function mount(window, document, data, plugin, desk) {
     return `<button class="option" ${attr}>${icon(iconName)}<span>${escapeHTML(name)}</span><small>${meta}</small>${icon('right')}</button>`;
   }
   const toolbarBtn = (label, action, ic) =>
-    `<button class="tool" data-action="${action}">${ic ? icon(ic) : ''}${label}</button>`;
+    `<button class="tool" data-action="${action}" aria-label="${label}">${ic ? icon(ic) : ''}${label}</button>`;
 
   const esc = escapeHTML,
     icon = iconMarkup,
@@ -2678,7 +2678,7 @@ function mount(window, document, data, plugin, desk) {
     `<div class="todo-ident">${todoCheck(t)}<button data-edit="${t.id}" class="trunc overview-name" title="${esc(t.name)}"><strong class="trunc">${esc(t.name)}</strong>${t.note ? '<small class="trunc">' + esc(t.note) + '</small>' : ''}</button></div>`;
   function planRows(list) {
     const start = overviewOffset - Math.floor(zoom * 0.38);
-    return `<div class="plan-header">${shift(overviewOffset).getFullYear()} 年 ${shift(overviewOffset).getMonth() + 1} 月
+    return `<div class="plan-header">${mobile ? dateKey(shift(overviewOffset)).slice(0, 7).replace("-", ".") : `${shift(overviewOffset).getFullYear()} 年 ${shift(overviewOffset).getMonth() + 1} 月`}
  <button class="bare" data-action="gprev" aria-label="上一周期">${icon('left')}</button><button class="bare" data-action="gnext" aria-label="下一周期">${icon('right')}</button>
  ${toolbarBtn('今天', 'gnow')}<div class="spacer"></div>${switcher(
    [
@@ -3440,17 +3440,17 @@ function mount(window, document, data, plugin, desk) {
 
   function settings() {
     $('#page').innerHTML =
-      `<section class="settings glass"><h2>外观</h2><div class="samples">${['黑晶玻璃', '冰晶玻璃'].map((n, i) => `<button data-skin="${i}" class="${light === !!i ? 'picked' : ''}"><div class="sample skin-${i}"><i></i><i></i><i></i><i></i></div>${n} ${light === !!i ? icon('check') : ''}</button>`).join('')}</div>
+      `<section class="settings glass">${mobile ? '<div class="settings-columns"><div>' : ''}<h2>外观</h2><div class="samples">${['黑晶玻璃', '冰晶玻璃'].map((n, i) => `<button data-skin="${i}" class="${light === !!i ? 'picked' : ''}"><div class="sample skin-${i}"><i></i><i></i><i></i><i></i></div>${n} ${light === !!i ? icon('check') : ''}</button>`).join('')}</div>
  <h2>主题色</h2>${swatches()}
  <h2>个人资料</h2>${option('data-action="profile-photo"', 'camera', '更换头像', plugin.get('profileImage', '') ? '自定义' : '默认')}
  <h2>工作台</h2>${option('data-action="autoplay"', 'pulse', '文件夹自动轮换', pause ? '已关闭' : '已开启') + (mobile ? '' : option('data-action="layout"', 'list', '默认看板布局', $('.board').classList.contains('wide') ? '待办列表' : '玻璃文件夹'))}
- <h2>数据与同步</h2>${option('data-action="search"', 'search', omni() ? 'Omnisearch 全文搜索' : '标题、路径与标签搜索', '⌘ K')}
+ ${mobile ? '</div><div>' : ''}<h2>数据与同步</h2>${option('data-action="search"', 'search', omni() ? 'Omnisearch 全文搜索' : '标题、路径与标签搜索', '⌘ K')}
  ${option('data-action="sources"', 'clip', '待办与资料', readTodos().length + ' 项待办')}
  ${option('data-action="reload"', 'refresh', '刷新本地索引', docs.length + ' 篇 Markdown')}
  ${mobile ? '' : option('data-action="usage"', 'pulse', 'Codex 本机用量', plugin.get('usage', false) ? '已开启' : '已关闭')}
  <p>笔记以只读方式呈现。最近阅读结合 Obsidian 打开记录。阅读点阵最多保留 183 天、5,000 条访问记录，同篇连续一分钟内去重。</p>
  ${syncOptions()}
- <p>Codex 本机读取权限按设备设置。用量摘要只包含每日总量、额度周期和更新时间，原始日志留在本机。分享安装包时请勿附带数据文件。</p></section>`;
+ <p>Codex 本机读取权限按设备设置。用量摘要只包含每日总量、额度周期和更新时间，原始日志留在本机。分享安装包时请勿附带数据文件。</p>${mobile ? '</div></div>' : ''}</section>`;
   }
 
   let routeIndex = 0;

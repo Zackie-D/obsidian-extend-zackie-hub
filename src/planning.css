@@ -2970,3 +2970,174 @@ main {
   #details :is(.dialoghead, .form-actions) { padding-block: 8px; gap: 8px; }
   #details .dialoghead h2 { margin-top: 0; }
 }
+
+/* The mode switch labels the phone timeline. Its range and row controls
+   move into #tools on handheld devices, including after rotation. */
+:host(.is-handheld) #board .top {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+:host(.is-handheld) #tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 0 0 7px;
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 0;
+  flex-shrink: 0;
+}
+:host(.is-handheld) #tools .right {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  margin-left: auto;
+  flex-wrap: nowrap;
+}
+:host(.is-handheld) #tools .plan-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+:host(.is-handheld) #tools .plan-controls button,
+:host(.is-handheld) #tools .right [data-act=edit],
+:host(.is-handheld) #tools .right [data-act=undo] {
+  height: 40px;
+  width: 40px;
+  min-width: 40px;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+  font-size: 0;
+}
+:host(.is-handheld) #tools .right :is(.plan-controls, [data-act=edit]) :is(span, strong) {
+  display: none;
+}
+:host(.is-handheld) #tools .right button > svg {
+  display: block;
+  width: 17px;
+  height: 17px;
+}
+:host(.is-handheld) #tools .right .range-label > svg:last-child {
+  display: none;
+}
+:host(.is-handheld) #tools .right :is(.primary, .filter-select, #team) {
+  height: 40px;
+}
+:host(.is-handheld) #tools .right .primary {
+  padding-inline: 10px;
+}
+:host(.is-handheld) #tools .stepper .small {
+  width: 36px;
+}
+:host(.is-handheld) #tools .period {
+  margin: 0;
+}
+:host(.is-handheld) #grid .line.gates {
+  height: 42px;
+}
+:host(.is-handheld) #grid .gates .names {
+  flex-direction: row;
+  padding: 0;
+  gap: 0;
+}
+:host(.is-handheld) #grid .gates .gate-list {
+  height: 40px;
+  padding-inline: 2px;
+}
+:host(.is-handheld) #grid .gates .gate-plus {
+  width: 36px;
+  height: 36px;
+}
+@container (max-width: 730px) {
+  :host(.is-handheld) #tools .right {
+    flex: 1 0 100%;
+    justify-content: flex-start;
+  }
+  :host(.is-handheld) #tools .right .primary {
+    margin-left: auto;
+  }
+  :host(.is-handheld) #tools .right .filter-select {
+    flex: 1;
+    max-width: 145px;
+    min-width: 78px;
+  }
+  :host(.is-handheld) #tools #team {
+    width: 100%;
+  }
+  :host(.is-handheld) #tools .right:has([data-act=undo], [data-act=unfocus]) .primary {
+    font-size: 0;
+    gap: 0;
+    width: 40px;
+    padding: 0;
+  }
+}
+@container (max-width: 370px) {
+  :host(.is-handheld) #tools .right .primary {
+    font-size: 0;
+    gap: 0;
+    width: 40px;
+    min-width: 40px;
+    padding: 0;
+  }
+  :host(.is-handheld) #tools .right {
+    gap: 2px;
+  }
+  :host(.is-handheld) #tools .right:has([data-act=undo]):has([data-act=unfocus]) .filter-select {
+    min-width: 42px;
+  }
+  :host(.is-handheld) #tools .stepper .small {
+    width: 30px;
+  }
+}
+@container (max-width: 510px) {
+  :host(.is-handheld) #grid .gates .gate-list {
+    width: 42px;
+    font-size: 0;
+    gap: 0;
+  }
+  :host(.is-handheld) #grid .gates .gate-list svg {
+    display: block;
+  }
+}
+@media (max-height: 540px) {
+  :host(.is-handheld) #grid .line.gates {
+    position: relative;
+    bottom: auto;
+  }
+  :host(.is-handheld) #tools {
+    padding-bottom: 4px;
+  }
+  :host(.is-handheld) #board .navigator {
+    height: 14px;
+  }
+  :host(.is-handheld) #grid .axis {
+    position: relative;
+  }
+}
+@container (min-width: 570px) and (max-width: 730px) {
+  :host(.is-handheld) #tools:not(:has([data-act=undo], [data-act=unfocus])) {
+    flex-wrap: nowrap;
+  }
+  :host(.is-handheld) #tools:not(:has([data-act=undo], [data-act=unfocus])) .right {
+    flex: 0 1 auto;
+  }
+  :host(.is-handheld) #tools:not(:has([data-act=undo], [data-act=unfocus])) .right .primary {
+    font-size: 0;
+    width: 40px;
+    padding: 0;
+    gap: 0;
+  }
+}
+@container (min-width: 570px) and (max-width: 612px) {
+  :host(.is-handheld) #tools .stepper .small {
+    width: 30px;
+  }
+}

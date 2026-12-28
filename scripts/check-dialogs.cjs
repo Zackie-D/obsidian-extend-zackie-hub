@@ -54,7 +54,13 @@ async function openWorkbench(page, mobile) {
         ],
       }));
       data.usage = false;
+      const readOnlyStore = (value) => ({ value, listeners: new Set(), reload: async () => {} });
       const plugin = {
+        manifest: { version: 'test' },
+        plans: readOnlyStore({
+          schema: 1, lines: ['Team'], goals: [], tasks: [], markers: [], range: null, pitch: 'auto',
+        }),
+        mindmaps: readOnlyStore({ maps: [] }),
         app,
         get: (key, fallback) => data[key] ?? fallback,
         put(key, value) {
@@ -143,8 +149,60 @@ async function check(page, mobile) {
   const saved = await page.evaluate(() => window.data.personalTodos[0]);
   assert.equal(saved.subtasks[0].name, 'Last subtask');
   assert.equal(saved.starred, true);
+  if (mobile) await checkMobilePages(page);
   assert.deepEqual(errors, []);
 }
+// Exercise the same instance through folding and rotation, including the short
+// viewport where a fixed minimum page height used to cover the bottom actions.
+async function checkMobilePages(page) {
+  const frame = page.frameLocator('iframe');
+  const open = async (name, selector) => {
+    await frame.locator('#nav [data-nav=' + name + ']').evaluate((el) => el.click());
+    await frame.locator(selector).first().waitFor({ state: 'visible', timeout: 3000 });
+  };
+  const measure = async (selector) =>
+    frame.locator(selector).first().evaluate(async (el) => {
+      // Measure the settled page, after the navigation slide has finished.
+      await Promise.allSettled(el.getAnimations().filter((a) => a.effect.getTiming().iterations !== Infinity).map((a) => a.finished));
+      const r = el.getBoundingClientRect();
+      return { y: r.y, bottom: r.bottom, height: r.height, overflow: el.scrollWidth - el.clientWidth };
+    });
+  for (const [width, height] of [[320, 640], [393, 852], [820, 880], [740, 360]]) {
+    await page.setViewportSize({ width, height });
+    const dock = await measure('#mobileDock');
+    await open('home', '#todoList');
+    assert.ok((await measure('#todoList')).y < 220, 'Home tasks should appear near the top');
+    await open('projects', '.tl-head .tl-add');
+    assert.ok((await measure('.tl-head')).height <= 46);
+    await frame.locator('.tl-add').first().evaluate((el) => el.click());
+    await frame.locator('.tl-new input').first().waitFor({ state: 'visible' });
+    await frame.locator('[data-tl=cancel]').first().evaluate((el) => el.click());
+    await frame.locator('[data-display=plan]').evaluate((el) => el.click());
+    const header = await measure('.plan-header');
+    assert.ok(header.height <= 56 && header.overflow <= 1, 'Date and zoom share a row');
+    await open('library', '.library');
+    assert.ok((await measure('.section-tools')).height <= 44);
+    await open('inbox', '.masonry-scroll');
+    assert.ok((await measure('#page')).bottom <= dock.y);
+    await open('settings', '.settings');
+    const settings = await measure('.settings');
+    assert.ok(settings.bottom <= dock.y && settings.overflow <= 1, 'Settings must scroll vertically');
+    await open('galaxy', '.galaxy-empty');
+    assert.ok((await measure('#page')).bottom <= dock.y);
+    await open('mindmaps', '.libtop');
+    assert.ok((await measure('.libtop')).overflow <= 1);
+    await open('planning', '#planner #grid');
+    for (const mode of ['q', 'm']) {
+      await frame.locator('#planner [data-mode=' + mode + ']').first().evaluate((el) => el.click());
+      const tools = await measure('#planner #tools');
+      const grid = await measure('#planner #grid');
+      assert.ok(tools.overflow <= 1 && tools.height <= 100, 'Keep planning controls together');
+      assert.ok(grid.height >= 134 && grid.bottom <= dock.y, 'Keep space for the timeline');
+    }
+  }
+}
+
+
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
@@ -156,7 +214,7 @@ async function check(page, mobile) {
       });
       await check(page, mobile);
       await page.close();
-      console.log(mobile ? 'Mobile dialogs passed' : 'Desktop dialogs passed');
+      console.log(mobile ? 'Mobile dialogs and pages passed' : 'Desktop dialogs passed');
     }
   } finally {
     await browser.close();

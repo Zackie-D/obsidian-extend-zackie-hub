@@ -223,6 +223,7 @@ function openMindmaps(window, document, plugin, icon, hidePopup, request) {
 }
 
 function mountMindmaps(window, document, root, wrap, store, plugin, signal) {
+  root.host.classList.toggle('is-handheld', document.documentElement.classList.contains('handheld'));
   const { ResizeObserver, navigator, Image, FileReader, crypto } = window;
   const $ = (s) => root.querySelector(s),
     $$ = (s) => Array.from(root.querySelectorAll(s));

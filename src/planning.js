@@ -350,6 +350,8 @@ function mountPlanning(window, root, store, find, review, icon, events) {
   const { document, FormData, ResizeObserver } = window;
   const { signal } = events;
   const wrap = root.querySelector('.planner-root');
+  const handheld = document.documentElement.classList.contains('handheld');
+  root.host.classList.toggle('is-handheld', handheld);
   const namesForIcons = {
     arrow: 'arrow-right',
     density: 'move-vertical',
@@ -618,10 +620,10 @@ function mountPlanning(window, root, store, find, review, icon, events) {
       )
       .join('')}</div>
  <div class="period"><div class="stepper"><button data-act="prev" class="small" aria-label="上一${word}" ${canGoBack() ? '' : 'disabled'}>${ic('left')}</button><button class="date" data-act="jump" aria-haspopup="dialog" title="定位时间"></button><button class="small" data-act="next" aria-label="下一${word}">${ic('right')}</button></div><button class="pill" data-act="today" title="回到本${word}">本${word}</button></div>
- <div class="right">${undo.length ? '<button class="pill" data-act="undo" title="撤销上次编辑" aria-keyshortcuts="Meta+Z Control+Z">' + ic('undo') + '撤销</button>' : ''}
+ <div class="right">${undo.length ? '<button class="pill" data-act="undo" aria-label="撤销上次编辑" title="撤销上次编辑" aria-keyshortcuts="Meta+Z Control+Z">' + ic('undo') + '撤销</button>' : ''}
  <label class="filter-select">${ic('list-filter')}<select class="pill" id="team" aria-label="业务线">${options([...['全部业务线', ...names].map((n, i) => [i - 1, n]), [-2, '管理业务线…']], team)}</select>${ic('down')}</label>
  <button class="pill" aria-pressed="${edit}" data-act="edit" aria-label="${edit ? '完成编辑' : '编辑排期'}">${ic(edit ? 'check' : 'pencil')}<span>${edit ? '完成编辑' : '编辑排期'}</span></button>
- <button class="primary" data-act="new">${ic('plus')}${mode === 'm' ? '新增任务' : '新增目标'}</button></div>`;
+ <button class="primary" data-act="new" aria-label="${mode === 'm' ? '新增任务' : '新增目标'}">${ic('plus')}${mode === 'm' ? '新增任务' : '新增目标'}</button></div>`;
     review.querySelector('span').textContent = mode === 'm' ? '任务清单' : '季度清单';
     review.setAttribute('aria-label', '查看' + review.querySelector('span').textContent);
   }
@@ -680,7 +682,7 @@ function mountPlanning(window, root, store, find, review, icon, events) {
  <div class="plan-controls">
  <button class="range-label" data-act="range" aria-label="规划范围 ${stamp(low)} 至 ${stamp(high)}" title="设置规划范围">${ic('calendar')}<span>${stamp(low)} – ${stamp(high)}</span><strong>范围</strong>${ic('down')}</button>
  <button class="density" data-act="density" title="调整行高" aria-label="调整行高" aria-expanded="false">${ic('density')}<span>行高</span></button>
- ${byId(focusId) ? button('unfocus', '全部任务', 'x', 'textbtn') : ''}
+ ${byId(focusId) ? '<button type="button" class="textbtn" data-act="unfocus" aria-label="显示全部任务">' + ic('x') + '全部任务</button>' : ''}
  </div></div>`;
   }
   function render(reset = false) {
@@ -715,6 +717,9 @@ function mountPlanning(window, root, store, find, review, icon, events) {
  ${milestones()}</div>
  ${!names.length ? '<div class="empty no-lines">' + button('line', '新增业务线', 'plus', 'pill') + '</div>' : !teams.length ? '<div class="empty">本范围没有匹配项' + button('clear', '清空搜索') + '</div>' : ''}
  </div><div class="navigator"><div class="rail-scroll" role="scrollbar" aria-label="时间轴" aria-orientation="horizontal" tabindex="0" aria-controls="grid" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>`;
+    // Share a single command row with the filters on the phone. Keep the
+    // original buttons so focus, range settings and keyboard shortcuts still work.
+    if (handheld) $('#tools [data-act=edit]').before($('.plan-controls'));
     const grid = $('#grid');
     const g = (geometry = {
       grid,
