@@ -184,11 +184,52 @@ const listMark = (m) => `<i class="tl-mark mark-${m}">${icon(listMarks[m])}</i>`
 const taskSnapshot = () => ({ items: plugin.get('personalTodos', []), lists: taskLists() });
 let undoTasks,
   selectedList = '',
-  listSort = 'manual',
+  listSort = plugin.get('listOrder', 'manual'),
   tlQuick = null;
 const expandedTasks = new Set(),
   openCompleted = new Set();
-const tlSorts = { manual: '我的顺序', ...sorts, star: '星标优先' };
+const tlSorts = { manual: '我的顺序', ...taskFieldsByOrder, star: '星标优先' };
+function orderLabel(order) {
+  const { key, descending, labels } = taskOrder(order);
+  return tlSorts[key] + (taskOrders.has(order) ? ' · ' + labels[Number(descending)] : '');
+}
+function orderMenu(anchor, order, fields) {
+  const { key, descending, labels } = taskOrder(order);
+  const options = Object.entries(fields).map(([field, label]) => ['tl:order:' + field, label]);
+  if (taskOrders.has(order)) {
+    labels.forEach((label, i) => {
+      const checked = descending === !!i;
+      const value = checked ? order : order === key ? key + '-reverse' : key;
+      options.push(['tl:direction:' + value, label + (checked ? icon('check') : '')]);
+    });
+  }
+  menu(anchor, options, 'tl:order:' + key);
+}
+function listSortButton() {
+  const { key, descending } = taskOrder(listSort);
+  const manual = key === 'manual';
+  const label = manual ? '排序' : tlSorts[key];
+  const glyph = manual || key === 'star' || descending ? 'sort' : 'arrow-up-narrow-wide';
+  return tlButton('sort', '待办排序 · ' + orderLabel(listSort),
+    icon(glyph) + '<span>' + label + '</span>' + icon('down'),
+    'tl-filter tl-sort' + (manual ? '' : ' is-sorted'), 'aria-haspopup="true"');
+}
+function setListOrder(order) {
+  listSort = order;
+  if (!plugin.put('listOrder', order)) toast('排序已应用，暂时无法保存偏好');
+}
+function timelineBadge(t) {
+  const progress = subtaskProgress(t);
+  if (!progress) return `<span class="tl-rank">${badge(t)}</span>`;
+  const { done, total, label } = progress;
+  return `<span class="tl-rank">${badge(t)}<span class="tl-count" role="img" aria-label="${label}" title="${label}">${total < 10 ? icon('list-checks') : ''}${done}/${total}</span></span>`;
+}
+function timelineMeter(progress) {
+  if (!progress) return '';
+  const { done, total } = progress;
+  // Dense checklists use a continuous fill. The sticky column always shows the exact count.
+  return `<span aria-hidden="true" class="tl-meter${total > 1 && total <= 12 ? ' segmented' : ''}" style="--parts:${total};--filled:${(done / total) * 100}%"></span>`;
+}
 const tlButton = (action, label, body, cls = '', attrs = '') =>
   `<button type="button" class="${cls}" data-tl="${action}" aria-label="${esc(label)}" title="${esc(label)}" ${attrs}>${body}</button>`;
 function rememberTasks(before) {
@@ -328,26 +369,25 @@ function listFilters() {
       .map(([k, n]) => `<option value="${esc(k)}" ${current === k ? 'selected' : ''}>${esc(n)}</option>`)
       .join('');
   show(
-    '筛选与排序',
+    '筛选待办',
     `<div class="todo-editor">
  <label>执行人<select id="tl-owner">${choices(Object.fromEntries([['', '全部执行人'], ...ownersOf(readTodos()).map((n) => [n, n])]), ownerFilter)}</select></label>
  <label>优先级<select id="tl-priority">${choices({ all: '全部优先级', P0: 'P0', P1: 'P1', P2: 'P2' }, overviewP)}</select></label>
- <label>跟进状态<select id="tl-status">${choices(states, scope)}</select></label>
- <label>排序方式<select id="tl-sort">${choices(tlSorts, listSort)}</select></label></div>
- <footer>${tlButton('reset', '重置筛选和排序', '重置', 'tl-link')}<span class="spacer"></span><button data-action="close" class="tool">取消</button><button class="tool solid-cta" id="tl-apply">应用</button></footer>`,
+ <label class="full">跟进状态<select id="tl-status">${choices(states, scope)}</select></label></div>
+ <footer>${tlButton('reset', '重置筛选', '重置', 'tl-link')}<span class="spacer"></span><button data-action="close" class="tool">取消</button><button class="tool solid-cta" id="tl-apply">应用</button></footer>`,
     'tl-dialog',
   );
   $('#tl-apply').onclick = () => {
     ownerFilter = $('#tl-owner').value;
     overviewP = $('#tl-priority').value;
     scope = $('#tl-status').value;
-    listSort = $('#tl-sort').value;
     modal.close();
     overview();
   };
 }
 function listTask(t) {
   const kids = t.subtasks || [],
+    progress = subtaskProgress(t),
     expanded = expandedTasks.has(t.id);
   const stamp = t.done ? (doneOn(t) ? dateLabel(doneOn(t)) + ' 完成' : '已完成') : dueLabel(t);
   const dateStyle = isLate(t) ? 'late' : matches(t, 'today') ? 'today' : '';
@@ -360,9 +400,7 @@ function listTask(t) {
         expanded ? '收起子任务' : '展开子任务',
         icon(expanded ? 'down' : 'right') +
           '子任务 ' +
-          kids.filter((x) => x.done).length +
-          ' / ' +
-          kids.length,
+          progress.done + ' / ' + progress.total,
         'tl-fold',
         'aria-expanded="' + expanded + '"',
       ) +
@@ -420,19 +458,13 @@ function overview(keep = false) {
   if (!lists.some((l) => l.id === selectedList)) selectedList = lists[0].id;
   if (!ownersOf(items).includes(ownerFilter)) ownerFilter = '';
   const filtered = items.filter((t) => inOverview(t) && (mode !== 'star' || t.starred));
-  const visible =
-    listSort === 'manual'
-      ? filtered
-      : listSort === 'star'
-        ? filtered.sort((a, b) => Number(!!b.starred) - Number(!!a.starred))
-        : sortTodos(filtered, listSort);
+  const visible = orderedTasks(filtered, listSort);
   const byList = new Map(lists.map((l) => [l.id, []]));
   for (const task of visible) byList.get(listFor(task, lists).id).push(task);
   const filters = [
     ownerFilter,
     overviewP !== 'all' ? overviewP : '',
     scope !== 'all' ? states[scope] : '',
-    listSort !== 'manual' ? tlSorts[listSort] : '',
   ].filter(Boolean);
   const tabs = [
     ['list', 'grid', '全部清单'],
@@ -440,10 +472,11 @@ function overview(keep = false) {
     ['plan', 'chart-no-axes-gantt', '时间线'],
   ];
   const bar = `<div class="tl-bar"><div class="tl-tabs">${tabs.map(([k, i, title]) => `<button data-display="${k}" aria-pressed="${mode === k}">${icon(i)}${title}</button>`).join('')}</div>
- <span class="spacer"></span>${tlButton('filter', '筛选与排序', icon('filter') + '<span>筛选</span>' + icon('down'), 'tl-filter')}
+ <span class="spacer"></span>${listSortButton()}
+ ${tlButton('filter', '筛选待办', icon('filter') + '<span>筛选</span>' + icon('down'), 'tl-filter')}
  ${mode === 'plan' ? `<button class="tl-primary" data-action="compose" aria-label="新增待办">${icon('plus')}<span>新增待办</span></button>` : tlButton('create', '新建清单', icon('plus') + '<span>新建清单</span>', 'tl-primary')}</div>`;
   const chips = filters.length
-    ? `<div class="tl-chips">${tlButton('reset', '清除筛选和排序', '<span class="trunc">' + esc(filters.join(' · ')) + '</span>' + icon('x'))}</div>`
+    ? `<div class="tl-chips">${tlButton('reset', '清除筛选', '<span class="trunc">' + esc(filters.join(' · ')) + '</span>' + icon('x'))}</div>`
     : '';
   const groups = lists.filter((l) => mode !== 'star' || byList.get(l.id).length || l.id === tlQuick?.id);
   const empty = `<div class="nothing">${icon(mode === 'star' ? 'star' : 'list-checks')}<h3>${mode === 'star' ? '暂无已加星标的待办' : '暂无符合条件的待办'}</h3>${filters.length ? tlButton('reset', '清除筛选', '清除筛选', 'tl-link') : tlButton('all', '全部清单', '全部清单', 'tl-link')}</div>`;
@@ -535,6 +568,30 @@ function taskAction(el) {
       mode = 'list';
       overview();
       break;
+    case 'sort':
+      orderMenu(el, listSort, tlSorts);
+      break;
+    case 'order':
+    case 'direction': {
+      const board = page === 'home';
+      const current = board ? todoOrder : listSort;
+      const order = action === 'order' && taskOrder(current).key === id ? current : id;
+      if (board) {
+        if (!taskOrders.has(order)) return;
+        todoOrder = order;
+        if (!plugin.put('todoOrder', order)) toast('排序已应用，暂时无法保存偏好');
+        renderTodos();
+        $('[data-action=sort]').focus({ preventScroll: true });
+      } else {
+        if (!taskOrders.has(order) && order !== 'manual' && order !== 'star') return;
+        setListOrder(order);
+        const left = $('.overview-scroll')?.scrollLeft;
+        overview();
+        if (left) $('.overview-scroll').scrollLeft = left;
+        $('.tl-sort').focus({ preventScroll: true });
+      }
+      break;
+    }
     case 'filter':
       listFilters();
       break;
@@ -542,7 +599,6 @@ function taskAction(el) {
       if (modal.open) modal.close();
       ownerFilter = '';
       scope = overviewP = 'all';
-      listSort = 'manual';
       overview();
       break;
     case 'quick': {
@@ -694,7 +750,7 @@ function wireBoard(area) {
     const index = items.findIndex((t) => t.id === hit.next?.dataset.taskId);
     items.splice(index < 0 ? items.length : index, 0, task);
     if (saveTodos(items)) {
-      listSort = 'manual';
+      if (listSort !== 'manual') setListOrder('manual');
       overview(true);
       taskNotice('待办已移动');
     }

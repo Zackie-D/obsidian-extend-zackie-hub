@@ -21,6 +21,7 @@ async function openWorkbench(page, mobile) {
         Plugin: class {},
         ItemView: class {},
         Platform: { isMobile: mobile, isDesktopApp: !mobile },
+        getAllTags: () => [],
         getIcon: () => document.createElementNS('http://www.w3.org/2000/svg', 'svg'),
       };
       const { mount, collect, workbenchData, VIEW_HTML } = new Function(
@@ -76,6 +77,7 @@ async function openWorkbench(page, mobile) {
       };
       const desk = { app, frame, contentEl: document.body, setSurface() {}, refresh() {} };
       desk.ui = mount(frame.contentWindow, frame.contentDocument, await collect(app), plugin, desk);
+      window.libraryCheck = { vault: app.vault, desk, collect };
       const d = frame.contentDocument;
       d.querySelector('#nav [data-nav=projects]').click();
       d.querySelector('.tl-title').click();
@@ -150,7 +152,9 @@ async function check(page, mobile) {
   assert.equal(saved.subtasks[0].name, 'Last subtask');
   assert.equal(saved.starred, true);
   await checkTimeline(page, mobile);
+  await checkTaskTools(page, mobile);
   if (mobile) await checkMobilePages(page);
+  await checkLibraries(page, mobile);
   assert.deepEqual(errors, []);
 }
 
@@ -181,6 +185,108 @@ async function checkTimeline(page, mobile) {
       if (result.visible) assert.ok(result.aligned && result.contained, label);
     }
   }
+}
+
+// Use the saved task from the editor check. No file or real task is modified.
+async function checkTaskTools(page, mobile) {
+  const frame = page.frameLocator('iframe');
+  const click = (selector) => frame.locator(selector).first().evaluate((el) => el.click());
+  await page.evaluate(() => {
+    const date = (offset) => {
+      const day = new Date();
+      day.setDate(day.getDate() + offset);
+      return [day.getFullYear(), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0')].join('-');
+    };
+    Object.assign(window.data.personalTodos[0], {
+      priority: 'P1', due: date(2), start: date(-1), created: 30, status: 'doing',
+      subtasks: [{ name: 'First', done: false }, { name: 'Second', done: false }],
+    });
+    window.data.personalTodos.push(
+      { id: 'point', name: 'Point', priority: 'P0', due: date(0), created: 10, starred: true,
+        subtasks: [{ name: 'Check', done: true }] },
+      { id: 'undated', name: 'Undated', priority: 'P2', created: 20 },
+    );
+  });
+  const order = (id) => frame.locator(id).evaluateAll((nodes) => nodes.map((n) => n.dataset.edit));
+  await click('[data-display=list]');
+  await click('[data-tl=sort]');
+  await click('[data-choice="tl:order:default"]');
+  assert.deepEqual(await order('.tl-title'), ['point', 'sample', 'undated']);
+  await click('[data-tl="expand:sample"]');
+  await click('[data-tl="sub:sample:0"]');
+  await click('[data-display=star]');
+  assert.deepEqual(await order('.tl-title'), ['point', 'sample']);
+  await click('[data-display=plan]');
+  const meter = frame.locator('.plan-line .todo-bar[data-edit=sample] .tl-meter');
+  assert.equal(await meter.evaluate((el) => el.style.getPropertyValue('--filled')), '50%');
+  assert.match(await frame.locator('.plan-line .todo-bar[data-edit=sample]').getAttribute('aria-label'), /1 \/ 2/);
+  assert.equal(await frame.locator('.plan-name .tl-count').count(), 2);
+  assert.equal(await frame.locator('.plan-line .point .tl-meter').count(), 1);
+  await click('[data-tl=sort]');
+  await click('[data-choice="tl:order:created"]');
+  assert.deepEqual(await order('.overview-name'), ['sample', 'undated', 'point']);
+  await click('[data-tl=sort]');
+  await click('[data-choice="tl:direction:created-reverse"]');
+  assert.deepEqual(await order('.overview-name'), ['point', 'undated', 'sample']);
+  await click('[data-tl=filter]');
+  await click('[data-tl=reset]');
+  assert.deepEqual(await order('.overview-name'), ['point', 'undated', 'sample']);
+  for (const width of mobile ? [320, 360, 393, 740, 820] : [1024, 1366, 1920]) {
+    await page.setViewportSize({ width, height: 840 });
+    const metrics = await frame.locator('.tl-bar').evaluate((bar) => {
+      const rows = [...bar.ownerDocument.querySelectorAll('.overview-name')];
+      const left = rows.map((n) => n.getBoundingClientRect().left);
+      return [bar.scrollWidth - bar.clientWidth, Math.max(...left) - Math.min(...left)];
+    });
+    assert.ok(metrics.every((n) => n <= 1), width + 'px, toolbar overflow and title offset ' + metrics);
+  }
+  await click('.plan-line .todo-bar[data-edit=sample]');
+  await click('.tl-sub-input [type=checkbox]');
+  await click('#commitTodo');
+  assert.equal(await meter.evaluate((el) => el.style.getPropertyValue('--filled')), '0%');
+  await click('[data-display=list]');
+  await click('[data-tl=sort]');
+  await click('[data-choice="tl:order:manual"]');
+  assert.deepEqual(await order('.tl-title'), ['sample', 'point', 'undated']);
+}
+
+async function checkLibraries(page, mobile) {
+  const frame = page.frameLocator('iframe');
+  const click = (selector) => frame.locator(selector).first().evaluate((el) => el.click());
+  const nav = await frame.locator('#nav [data-nav]').evaluateAll((nodes) => nodes.map((n) => n.dataset.nav));
+  assert.deepEqual(nav.slice(4, 7), ['library', 'technical', 'galaxy']);
+  await page.evaluate(async () => {
+    const files = ['Wiki/README', 'Wiki/Tools/API/Guide', 'Wiki/Tools/FAQ', 'Wiki-old/Unrelated', 'Work/Other'];
+    const { vault, desk, collect } = window.libraryCheck;
+    vault.getMarkdownFiles = () => files.map((path, i) => ({
+      basename: path.split('/').pop(), path: path + '.md', extension: 'md', stat: { mtime: 1000 + i },
+    }));
+    vault.getFileByPath = (path) => vault.getMarkdownFiles().find((f) => f.path === path);
+    vault.cachedRead = async (f) => '## Test\n\n' + f.basename;
+    desk.ui.updateIndex(await collect(desk.app), true);
+  });
+  if (mobile) {
+    await click('#mobileDock [data-action=more-mobile]');
+    await click('dialog [data-nav=technical]');
+  } else await click('#nav [data-nav=technical]');
+  assert.equal(await frame.locator('.doc-entry').count(), 3);
+  await click('.tree-link[title="Tools"]');
+  assert.equal(await frame.locator('.doc-entry').count(), 2);
+  await click('.tree-link[title="Tools/API"]');
+  assert.equal(await frame.locator('.doc-entry strong').textContent(), 'Guide');
+  await click('[data-action=libsort]');
+  await click('[data-action=libsearch]');
+  assert.equal(await frame.locator('#results .hit').count(), 3);
+  assert.equal(await frame.locator('[data-searchscope=technical]').getAttribute('aria-pressed'), 'true');
+  await click('dialog [data-action=close]');
+  await click('#nav [data-nav=library]');
+  assert.equal(await frame.locator('.doc-entry').count(), 5);
+  assert.match(await frame.locator('[data-action=libsort]').textContent(), /最近更新/);
+  await click('#nav [data-nav=technical]');
+  assert.equal(await frame.locator('.doc-entry strong').textContent(), 'Guide');
+  assert.match(await frame.locator('[data-action=libsort]').textContent(), /按标题/);
+  await frame.locator('.technical-picker').selectOption({ label: 'Work' });
+  assert.equal(await frame.locator('.doc-entry strong').textContent(), 'Other');
 }
 
 // Exercise the same instance through folding and rotation, including the short
@@ -245,7 +351,7 @@ async function checkMobilePages(page) {
       });
       await check(page, mobile);
       await page.close();
-      console.log(mobile ? 'Mobile dialogs, timeline and pages passed' : 'Desktop dialogs and timeline passed');
+      console.log(mobile ? 'Mobile dialogs, sorting, progress, libraries and pages passed' : 'Desktop dialogs, sorting, progress and libraries passed');
     }
   } finally {
     await browser.close();

@@ -460,7 +460,56 @@ function safeProfileImage(src) {
     : '';
 }
 
+const taskFieldsByOrder = {
+  default: '优先级',
+  created: '创建时间',
+  start: '开始日期',
+  due: '截止日期',
+  finished: '完成时间',
+};
+const taskOrders = new Set(Object.keys(taskFieldsByOrder).flatMap((key) => [key, key + '-reverse']));
+function taskOrder(order) {
+  const key = order.split('-')[0];
+  const recentFirst = key === 'created' || key === 'finished';
+  const descending = recentFirst !== order.endsWith('-reverse');
+  const labels = key === 'default' ? ['P0 优先', 'P2 优先'] : ['从早到晚', '从晚到早'];
+  return { key, descending, labels };
+}
+
+// Sort a view, never the underlying manual order. Missing dates stay at the end in either direction.
+function orderedTasks(items, order, openFirst = false) {
+  if (order === 'manual') return items;
+  if (order === 'star') return items.slice().sort((a, b) => Number(!!b.starred) - Number(!!a.starred));
+  const { key, descending } = taskOrder(order);
+  function value(t) {
+    if (key === 'default') return t.priority;
+    if (key === 'start' || key === 'due') return t[key] || null;
+    if (key === 'finished' && !t.done) return null;
+    const time = Number(t[key]);
+    return Number.isFinite(time) && time > 0 ? time : null;
+  }
+  return items.slice().sort((a, b) => {
+    if (openFirst && a.done !== b.done) return Number(!!a.done) - Number(!!b.done);
+    const x = value(a), y = value(b);
+    if (x === null || y === null) return Number(x === null) - Number(y === null);
+    if (x !== y) return (x < y ? -1 : 1) * (descending ? -1 : 1);
+    if (key === 'default') return (a.due || '9999-99-99').localeCompare(b.due || '9999-99-99');
+    return 0;
+  });
+}
+
+function subtaskProgress(task) {
+  const children = task.subtasks;
+  if (!children?.length) return null;
+  const done = children.filter((child) => child.done).length;
+  const total = children.length;
+  return { done, total, label: '子任务已完成 ' + done + ' / ' + total };
+}
+
+
 const defaults = {
+  listOrder: 'manual',
+  technicalFolder: '',
   profileImage: '',
   todoLists: initialLists,
   schema: 1,
@@ -482,12 +531,15 @@ function workbenchData(input) {
     throw Error('Invalid workbench data');
   const s = { ...defaults };
   s.todoLists = readLists(input.todoLists);
+  if (typeof input.technicalFolder === 'string' && !input.technicalFolder.includes('/'))
+    s.technicalFolder = input.technicalFolder;
   s.profileImage = safeProfileImage(input.profileImage);
   if (typeof input.accent === 'string' && Object.hasOwn(accents, input.accent)) s.accent = input.accent;
   for (const k of ['light', 'wide', 'compact', 'pause']) {
     if (typeof input[k] === 'boolean') s[k] = input[k];
   }
-  if (['default', 'due', 'created'].includes(input.todoOrder)) s.todoOrder = input.todoOrder;
+  if (taskOrders.has(input.todoOrder)) s.todoOrder = input.todoOrder;
+  if (taskOrders.has(input.listOrder) || input.listOrder === 'star') s.listOrder = input.listOrder;
   if ([1, 7, 30].includes(input.durationDays)) s.durationDays = input.durationDays;
   if ([0, 1, 2].includes(input.heatMode)) s.heatMode = input.heatMode;
   s.showUsed = input.showUsed === true;
@@ -1125,6 +1177,7 @@ function mount(window, document, data, plugin, desk) {
     ['planning', 'chart-no-axes-gantt', '工作规划'],
     ['mindmaps', 'git-fork', '思维导图'],
     ['library', 'folder', '工作文档'],
+    ['technical', 'book-open-text', '技术文档'],
     ['galaxy', 'orbit', '星系视图'],
     ['inbox', 'book-open', '待读清单'],
     ['settings', 'gear', '设置中心'],
@@ -1245,20 +1298,46 @@ function mount(window, document, data, plugin, desk) {
   const setTimeout = host.setTimeout.bind(host),
     clearTimeout = host.clearTimeout.bind(host);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  function indexFor(data) {
-    const { docs, routes, reviews } = data,
-      work = docs,
-      pending = docs.filter((d) => d.todo);
-    const directories = new Map([['', docs.length]]);
-    for (const d of docs) {
-      if (!d.dir) continue;
-      const bits = d.dir.split('/');
-      for (let i = 1; i <= bits.length; i++) {
-        const key = bits.slice(0, i).join('/');
-        directories.set(key, (directories.get(key) || 0) + 1);
+  function documentCatalog(docs, root) {
+    const prefix = root ? root + '/' : '';
+    const files = root == null ? [] : docs.filter((d) => d.path.startsWith(prefix));
+    const counts = new Map([['', files.length]]);
+    for (const file of files) {
+      const parts = file.path.slice(prefix.length).split('/');
+      for (let i = 1; i < parts.length; i++) {
+        const key = parts.slice(0, i).join('/');
+        counts.set(key, (counts.get(key) || 0) + 1);
       }
     }
-    const foldersList = [...directories.keys()].sort((a, b) => a.localeCompare(b, 'zh', { numeric: true }));
+    const folders = [...counts.keys()].sort((a, b) => a.localeCompare(b, 'zh', { numeric: true }));
+    return { root, prefix, files, folders, counts };
+  }
+
+  function documentLibraries(docs) {
+    const library = documentCatalog(docs, '');
+    const roots = library.folders.filter((path) => path && !path.includes('/'));
+    const preferred = plugin.get('technicalFolder', '');
+    const detected = roots.find((name) =>
+      /^(技术文档|技术资料|技术笔记|知识库|知识文库|knowledge([-_ ]?(hub|base))?|tech(nical)?([-_ ]?docs)?|wiki)$/i.test(name),
+    );
+    const technical = documentCatalog(docs, roots.includes(preferred) ? preferred : detected);
+    return { library, technical, roots, preference: preferred };
+  }
+  function technicalPicker() {
+    const current = plugin.get('technicalFolder', '');
+    const { roots, technical } = libraries;
+    const options = roots.map((root, i) =>
+      `<option value="${i}" ${current === root ? 'selected' : ''}>${esc(root)}</option>`,
+    );
+    const automatic = !roots.includes(current) && technical.root ? '自动 · ' + esc(technical.root) : '自动识别';
+    return `<select class="technical-picker" aria-label="技术文档根目录" title="选择技术文档根目录">
+      <option value="">${automatic}</option>${options.join('')}</select>`;
+  }
+
+  function indexFor(data) {
+    const { docs, routes, reviews } = data,
+      pending = docs.filter((d) => d.todo);
+    const libraries = documentLibraries(docs);
     const cats = [...new Set(pending.map((d) => d.category))].sort((a, b) => a.localeCompare(b, 'zh'));
     // Keep each set of subfolders beside its parent. For compact vaults, fill
     // any remaining slots with the existing smart collections.
@@ -1296,13 +1375,13 @@ function mount(window, document, data, plugin, desk) {
       add(name, '自动分类 / ' + name, docs.filter(test));
     }
     add('待读清单', '待读清单', pending, 'reading');
-    return { docs, routes, reviews, work, pending, projects, cats, directories, foldersList };
+    return { docs, routes, reviews, pending, projects, cats, libraries };
   }
-  let { docs, routes, reviews, work, pending, projects, cats, directories, foldersList } = indexFor(data);
+  let { docs, routes, reviews, pending, projects, cats, libraries } = indexFor(data);
   let dirty = false;
 
   // Personal tracking stays separate from the vault index.
-  let active = directories.size > 1 ? 1 : 0,
+  let active = libraries.library.folders.length > 1 ? 1 : 0,
     range = mobile || window.innerWidth < 1380 ? 7 : 14,
     offset = 0;
   let pause = plugin.get('pause', false) || reduced.matches,
@@ -1320,7 +1399,6 @@ function mount(window, document, data, plugin, desk) {
     today: '今天',
     undated: '未排期',
   };
-  const sorts = { default: '优先级', due: '截止日期', created: '最近新增' };
   let lastTodos = '',
     todoView = 'open',
     todoOrder = plugin.get('todoOrder', 'default'),
@@ -1382,18 +1460,9 @@ function mount(window, document, data, plugin, desk) {
     if (k === 'undated') return !t.done && !t.start && !t.due;
     return t.status === k;
   }
-  function sortTodos(list, order = todoOrder) {
-    const due = (a, b) => (a.due || '9999-99-99').localeCompare(b.due || '9999-99-99');
-    return list.sort(
-      (a, b) =>
-        Number(a.done) - Number(b.done) ||
-        (order === 'created'
-          ? 0
-          : order === 'due'
-            ? due(a, b)
-            : a.priority.localeCompare(b.priority) || due(a, b)) ||
-        (b.finished || b.created || 0) - (a.finished || a.created || 0),
-    );
+  function sortTodos(list, order) {
+    // Alerts and the compact calendar keep open tasks first. User-selected dates sort strictly.
+    return orderedTasks(list, order ?? todoOrder, order === 'due' || (!order && todoOrder === 'default'));
   }
   const todoCheck = (t) =>
     `<button class="todo-toggle" role="checkbox" aria-checked="${t.done}" data-toggle="${t.id}" aria-label="${t.done ? '恢复' : '完成'} ${esc(t.name)}">${icon(t.done ? 'circle-check' : 'circle')}</button>`;
@@ -1482,7 +1551,8 @@ function mount(window, document, data, plugin, desk) {
       .join('');
     $('#priorityFilter').classList.toggle('active', boardPriority !== 'all');
     $('#priorityName').textContent = boardPriority === 'all' ? '全部优先级' : boardPriority;
-    $('#sortName').textContent = sorts[todoOrder] || '优先级';
+    $('#sortName').textContent = taskFieldsByOrder[taskOrder(todoOrder).key];
+    $('[data-action=sort]').title = orderLabel(todoOrder);
     $('#ownerSuggestions').innerHTML = ownerList(all);
     const empty =
       boardPriority !== 'all'
@@ -2535,7 +2605,8 @@ function mount(window, document, data, plugin, desk) {
   function barFor(t, p, start, n, large = false) {
     const col = Math.max(0, p.l - start),
       end = Math.min(n, p.r - start + 1);
-    const text = esc(t.name + ' · ' + t.assignee + ' · ' + p.label + ' · ' + states[t.status]);
+    const progress = subtaskProgress(t);
+    const text = esc(t.name + ' · ' + t.assignee + ' · ' + p.label + ' · ' + states[t.status] + (progress ? ' · ' + progress.label : ''));
     const label = isLate(t)
       ? '已逾期'
       : p.l === p.r
@@ -2545,7 +2616,7 @@ function mount(window, document, data, plugin, desk) {
             ? '截止'
             : '开始'
         : states[t.status];
-    return `<button class="bar todo-bar ${t.status} ${isLate(t) ? 'expired' : ''} ${end - col === 1 ? 'point' : ''}" data-edit="${t.id}" style="grid-column:${col + 1}/${end + 1}" aria-label="${text}" title="${text}">${end - col > 1 ? '<span class="trunc">' + (large ? esc(t.assignee) : label) + '</span>' : icon(t.done ? 'check' : 'circle-dot')}</button>`;
+    return `<button class="bar todo-bar ${t.status} ${isLate(t) ? 'expired' : ''} ${end - col === 1 ? 'point' : ''}" data-edit="${t.id}" style="grid-column:${col + 1}/${end + 1}" aria-label="${text}" title="${text}">${end - col > 1 ? '<span class="trunc">' + (large ? esc(t.assignee) : label) + '</span>' : icon(t.done ? 'check' : 'circle-dot')}${timelineMeter(progress)}</button>`;
   }
   function calendarDays(start, n, large = false) {
     return Array.from({ length: n }, (_, i) => {
@@ -2665,7 +2736,6 @@ function mount(window, document, data, plugin, desk) {
     selectedList = '';
     tlQuick = null;
     openCompleted.clear();
-    listSort = 'manual';
     scope = status;
     overviewP = 'all';
     ownerFilter = '';
@@ -2695,7 +2765,7 @@ function mount(window, document, data, plugin, desk) {
    .map((t) => {
      const p = planFor(t);
      const at = p && (p.r < start ? p.r : p.l);
-     return `<div class="plan-line"><div class="plan-name">${badge(t)}${rowName(t)}<small class="trunc">${esc(t.assignee)}</small></div><div class="lane">
+     return `<div class="plan-line"><div class="plan-name">${timelineBadge(t)}${rowName(t)}<small class="trunc">${esc(t.assignee)}</small></div><div class="lane">
   ${!p ? `<button data-edit="${t.id}" class="plan-jump">未排期 · 设置日期</button>` : overlaps(p, start, zoom) ? barFor(t, p, start, zoom, true) : `<button class="plan-jump ${at >= start + zoom ? 'after' : ''}" data-date="${at}">${at < start ? '‹ ' : ''}${dateKey(shift(at))}${at >= start + zoom ? ' ›' : ''}</button>`}
   </div></div>`;
    })
@@ -3043,7 +3113,7 @@ function mount(window, document, data, plugin, desk) {
       usageEl.innerHTML = `<header class="ins-head"><h2>${icon('book-open')}知识库概览</h2><span class="badge">只读</span></header>
    <div class="vault-glance">
     <button class="glass vault-total" data-nav="library"><strong>${docs.length.toLocaleString()}</strong> 篇笔记 ${icon('right')}</button>
-    <div class="pair"><span>${directories.size - 1} 个目录</span><span>${links.toLocaleString()} 条链接</span><span>${pending.length} 篇待读</span></div>
+    <div class="pair"><span>${libraries.library.folders.length - 1} 个目录</span><span>${links.toLocaleString()} 条链接</span><span>${pending.length} 篇待读</span></div>
     <h3>最近更新</h3>
     <div class="fresh-notes">${docs.slice(0, 8).map(docLink).join('') || '<p>在 Obsidian 中创建第一篇笔记后，工作台会自动显示它。</p>'}</div>
    </div><footer class="meter-actions"><small>Codex 用量已关闭</small><div class="spacer"></div><button data-action="usage-info" class="tool">设置 ${icon('gear')}</button></footer>`;
@@ -3332,36 +3402,62 @@ function mount(window, document, data, plugin, desk) {
     renderBody($('#reading'), id, heading, position);
   }
 
-  let folder = '',
-    docId = data.byPath.get('README.md')?.id,
-    libOrder = 'recent',
-    todoTopic = -1,
+  const catalogViews = {
+    library: { folder: '', selected: '', order: 'recent' },
+    technical: { folder: '', selected: '', order: 'recent' },
+  };
+  let todoTopic = -1,
     todoSort = 'new';
   function library() {
-    const source = work.filter((d) => !folder || d.path.startsWith(folder + '/'));
+    const view = catalogViews[page];
+    const { root, prefix, folders, counts, files } = libraries[page];
+    if (!counts.has(view.folder)) view.folder = '';
+    const { folder, order: libOrder } = view;
+    const directory = folder ? prefix + folder : root;
+    const source = files.filter((d) => !folder || d.path.startsWith(directory + '/'));
     if (libOrder === 'title') source.sort((a, b) => a.name.localeCompare(b.name, 'zh'));
-    if (!source.some((d) => d.id === docId))
-      docId =
-        source.find((d) => d.dir === folder && [folder.split('/').pop(), 'README'].includes(d.name))?.id ??
-        source[0]?.id;
-    const d = docs[docId];
+    // Paths survive a rebuild of the vault index, unlike numeric note IDs.
+    const d = source.find((note) => note.path === view.selected)
+      ?? source.find((note) => note.dir === directory && note.name === 'README')
+      ?? source.find((note) => note.dir === directory && note.name === directory.split('/').pop())
+      ?? source[0];
+    view.selected = d?.path || '';
     const scroll = $('.doc-list')?.scrollTop || 0,
       treeTop = $('.tree')?.scrollTop || 0;
-    const tree = foldersList
+    const tree = folders
       .map((path, i) => {
         const parts = path ? path.split('/') : [],
           parent = parts.slice(0, -1).join('/');
-        if (parts.length > 1 && folder !== parent && !folder.startsWith(parent + '/')) return '';
+        if (parent && folder !== parent && !folder.startsWith(parent + '/')) return '';
         const name = !path ? '全部文档' : parts.at(-1);
-        return `<button class="tree-link ${folder === path ? 'current' : ''}" data-dir="${i}" title="${esc(path)}" style="padding-left:${1 + Math.max(0, parts.length - 1) * 0.95}rem">${icon(!path ? 'files' : folder === path ? 'folder-open' : 'folder')}<span class="trunc">${esc(name)}</span><small>${directories.get(path)}</small></button>`;
+        return `<button class="tree-link ${folder === path ? 'current' : ''}" data-dir="${i}" title="${esc(path || root || '全部文档')}" style="padding-left:${1 + Math.max(0, parts.length - 1) * 0.95}rem">${icon(!path ? 'files' : folder === path ? 'folder-open' : 'folder')}<span class="trunc">${esc(name)}</span><small>${counts.get(path)}</small></button>`;
       })
       .join('');
+    const tech = page === 'technical';
+    const header = tech ? technicalPicker() : `<h2 class="trunc">${esc(vaultName)}</h2>`;
+    const tools = tech ? toolbarBtn('搜索技术文档', 'libsearch', 'search') :
+      (routes.length ? toolbarBtn('阅读路线', 'routes', 'map') : '') +
+      (reviews.length ? toolbarBtn('决策待核', 'reviews', 'review') : '') +
+      toolbarBtn('搜索工作文档', 'libsearch', 'search');
+    const empty = root == null ? '请选择存放技术文档的顶层目录' : '此目录没有 Markdown 笔记';
     $('#page').innerHTML =
-      `<div class="section-tools"><h2 class="trunc">${esc(vaultName)}</h2><span class="breadcrumbs trunc">${esc(folder.split('/').join(' / '))}</span><div class="spacer"></div>${routes.length ? toolbarBtn('阅读路线', 'routes', 'map') : ''}${reviews.length ? toolbarBtn('决策待核', 'reviews', 'review') : ''}${toolbarBtn('搜索工作文档', 'libsearch', 'search')}</div>
+      `<div class="section-tools">${header}<span class="breadcrumbs trunc">${esc(folder.split('/').join(' / '))}</span><div class="spacer"></div>${tools}</div>
  <div class="library glass"><div class="tree"><h3>文档目录</h3>${tree}</div>
  <div class="catalog"><div class="pair"><h3 class="trunc">${!folder ? '全部文档' : esc(folder.split('/').pop())}　<small>${source.length}</small></h3><button class="flat" data-action="libsort">${icon('sort')}${libOrder === 'recent' ? '最近更新' : '按标题'}</button></div>
- <div class="doc-list">${source.map((o) => `<button class="doc-entry ${o === d ? 'current' : ''}" data-read="${o.id}"><strong>${esc(o.name)}</strong><span>${esc(o.outline || o.dir)}</span><small>${esc(o.category)}　/　${isoDay(new Date(o.mtime))}</small></button>`).join('')}</div></div>
- <article class="paper-view">${d ? `<div class="pair"><span class="breadcrumbs">${d.links.length} 条出链　·　${d.back.length} 条反链</span><button class="bare" data-doc="${d.id}" aria-label="展开阅读">${icon('external')}</button></div><h2>${esc(d.name)}</h2><div id="body-md"></div>` : '<p>此目录没有 Markdown 笔记</p>'}</article></div>`;
+ <div class="doc-list">${source.map((o) => `<button class="doc-entry ${o === d ? 'current' : ''}" data-read="${o.id}"><strong>${esc(o.name)}</strong><span>${esc(o.outline || o.dir)}</span><small>${esc(o.category)}　/　${isoDay(new Date(o.mtime))}</small></button>`).join('') || '<div class="empty">' + empty + '</div>'}</div></div>
+ <article class="paper-view">${d ? `<div class="pair"><span class="breadcrumbs">${d.links.length} 条出链　·　${d.back.length} 条反链</span><button class="bare" data-doc="${d.id}" aria-label="展开阅读">${icon('external')}</button></div><h2>${esc(d.name)}</h2><div id="body-md"></div>` : ''}</article></div>`;
+    const picker = $('.technical-picker');
+    if (picker) picker.onchange = () => {
+      const folder = picker.value === '' ? '' : libraries.roots[Number(picker.value)];
+      if (!plugin.put('technicalFolder', folder)) {
+        toast('目录未保存，请检查同步状态');
+        return library();
+      }
+      libraries = documentLibraries(docs);
+      view.folder = view.selected = '';
+      library();
+      $('.doc-list').scrollTop = $('.tree').scrollTop = 0;
+    };
     $('.doc-list').scrollTop = scroll;
     $('.tree').scrollTop = treeTop;
     if (d) renderBody($('#body-md'), d.id);
@@ -3483,8 +3579,8 @@ function mount(window, document, data, plugin, desk) {
     queryTimer;
   const omni = () =>
     typeof globalThis.window?.omnisearch?.search === 'function' ? globalThis.window.omnisearch : null;
-  function search(onlyWork = false) {
-    searchScope = onlyWork ? 'library' : 'all';
+  function search(scope = 'all') {
+    searchScope = scope;
     show(
       omni() ? 'Omnisearch' : '工作台搜索',
       `<div class="search-box">${icon('search')}<input id="find" type="search" autocomplete="off" aria-label="搜索" placeholder="搜索待办、执行人、文件名、路径或正文"></div><div id="search-hits"></div><div class="key-help">↑ ↓ 选择　 ↵ 打开　 Esc 关闭<span id="search-state"></span></div>`,
@@ -3504,11 +3600,9 @@ function mount(window, document, data, plugin, desk) {
     const source =
       searchScope === 'tasks'
         ? []
-        : searchScope === 'library'
-          ? work
-          : searchScope === 'inbox'
-            ? pending
-            : docs;
+        : searchScope === 'inbox'
+          ? pending
+          : libraries[searchScope]?.files ?? docs;
     const local = source.filter((d) =>
       match(displayPath(d.path) + ' ' + d.path + ' ' + d.tags.join(' ') + ' ' + d.outline),
     );
@@ -3551,6 +3645,7 @@ function mount(window, document, data, plugin, desk) {
           [
             ['all', '全部'],
             ['library', '工作文档'],
+            ['technical', '技术文档'],
             ['tasks', '待办'],
             ['inbox', '待读清单'],
           ],
@@ -3620,7 +3715,7 @@ function mount(window, document, data, plugin, desk) {
       pageController = openMindmaps(window, document, plugin, icon, hidePopup, desk.mapRequest);
       desk.mapRequest = null;
     } else if (page === 'planning') pageController = openPlanning(window, document, plugin, icon, hidePopup);
-    else ({ projects: overview, library, map: renderMap, galaxy: renderGalaxy, inbox, settings })[page]();
+    else ({ projects: overview, library, technical: library, map: renderMap, galaxy: renderGalaxy, inbox, settings })[page]();
     window.scrollTo(0, 0);
   }
 
@@ -3744,15 +3839,7 @@ function mount(window, document, data, plugin, desk) {
         overview();
         break;
       case 'sort':
-        menu(
-          el,
-          [
-            ['o:default', '优先级'],
-            ['o:due', '截止日期'],
-            ['o:created', '最近新增'],
-          ],
-          'o:' + todoOrder,
-        );
+        orderMenu(el, todoOrder, taskFieldsByOrder);
         break;
       case 'quota':
         flipQuota();
@@ -3770,6 +3857,7 @@ function mount(window, document, data, plugin, desk) {
         const links = [
           ['data-nav="planning"', 'chart-no-axes-gantt', '工作规划'],
           ['data-nav="mindmaps"', 'git-fork', '思维导图'],
+          ['data-nav="technical"', 'book-open-text', '技术文档'],
           ['data-nav="galaxy"', 'orbit', '星系视图'],
           ['data-action="history"', 'clock', '最近阅读'],
           ['data-action="report"', 'book', data.report ? '周报' : '最近更新'],
@@ -3893,10 +3981,10 @@ function mount(window, document, data, plugin, desk) {
         search();
         break;
       case 'libsearch':
-        search(true);
+        search(page);
         break;
       case 'libsort':
-        libOrder = libOrder === 'recent' ? 'title' : 'recent';
+        catalogViews[page].order = catalogViews[page].order === 'recent' ? 'title' : 'recent';
         library();
         break;
       case 'history':
@@ -3968,11 +4056,6 @@ function mount(window, document, data, plugin, desk) {
       hidePopup();
       if (d.choice.startsWith('tl:')) return taskAction({ dataset: { tl: d.choice.slice(3) } });
       const [type, val] = d.choice.split(':');
-      if (type === 'o') {
-        todoOrder = val;
-        plugin.put('todoOrder', val);
-        renderTodos();
-      }
       if (type === 'priority') {
         boardPriority = val;
         if (val !== 'all') $('#quickPriority').value = val;
@@ -4031,13 +4114,15 @@ function mount(window, document, data, plugin, desk) {
       overviewOffset = +d.date;
       overview();
     } else if (d.dir != null) {
-      folder = foldersList[+d.dir];
-      docId = null;
+      const view = catalogViews[page];
+      view.folder = libraries[page].folders[Number(d.dir)];
+      view.selected = '';
       library();
       $('.doc-list').scrollTop = 0;
       $('.tree .current')?.scrollIntoView({ block: 'nearest' });
     } else if (d.read != null) {
-      docId = +d.read;
+      const docId = Number(d.read);
+      catalogViews[page].selected = docs[docId].path;
       if (window.innerWidth <= 760) readNote(docId);
       else {
         record(docs[docId]);
@@ -4190,14 +4275,11 @@ function mount(window, document, data, plugin, desk) {
       dirty = true;
       return false;
     }
-    const selected = docs[docId]?.path,
-      topic = cats[todoTopic];
+    const topic = cats[todoTopic];
     const previous = projects;
     data = next;
-    ({ docs, routes, reviews, work, pending, projects, cats, directories, foldersList } = indexFor(data));
+    ({ docs, routes, reviews, pending, projects, cats, libraries } = indexFor(data));
     dirty = false;
-    docId = data.byPath.get(selected)?.id;
-    if (!foldersList.includes(folder)) folder = '';
     updateReport();
     todoTopic = cats.indexOf(topic);
     if (!routes[routeIndex]) routeIndex = 0;
@@ -4208,7 +4290,7 @@ function mount(window, document, data, plugin, desk) {
       if (!plugin.get('usage', false)) monitor();
     }
     if (manual) {
-      if (page === 'library') library();
+      if (page === 'library' || page === 'technical') library();
       else if (page === 'inbox') inbox();
       else if (page === 'map') renderMap();
       else if (page === 'settings') settings();
@@ -4239,6 +4321,7 @@ function mount(window, document, data, plugin, desk) {
       usage = newerSummary(plugin.get('usageSummary'), cleanSummary(usage)) || usage;
     pause = plugin.get('pause', false) || reduced.matches;
     todoOrder = plugin.get('todoOrder', 'default');
+    listSort = plugin.get('listOrder', 'manual');
     setWide(!mobile && plugin.get('wide', false));
     setCompact(plugin.get('compact', false));
     setTheme(plugin.get('light', false), false);
@@ -4260,6 +4343,10 @@ function mount(window, document, data, plugin, desk) {
     },
     restore() {
       applyPreferences();
+      if (libraries.preference !== plugin.get('technicalFolder', '')) {
+        libraries = documentLibraries(docs);
+        if (page === 'technical') library();
+      }
       schedule();
       if (page === 'home') {
         renderTodos();

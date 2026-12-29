@@ -689,19 +689,6 @@ html:not(.handheld) .tl-list > .tl-task {
     gap: 6px;
   }
 }
-@container (max-width:340px) {
-  .tl-tabs button {
-    padding-inline: 7px;
-    font-size: 12px;
-  }
-  .tl-bar {
-    gap: 3px;
-  }
-  .tl-bar > button {
-    width: 38px;
-    min-width: 38px;
-  }
-}
 .handheld #app #tl-board .tl-task :is(.tl-star, .todo-toggle) {
   width: 42px;
   height: 42px;
@@ -1062,6 +1049,105 @@ dialog.glass:is(.edit-todo, .tl-dialog) footer .solid-cta:hover { filter: bright
     line-height: 1.45;
   }
   .handheld #page .plan-line .overview-name small {
+    display: none;
+  }
+}
+
+/* The count stays with the sticky task label even outside the date window. */
+.tl-rank {
+  display: grid;
+  justify-items: center;
+  width: max(34px, 3.6rem);
+  grid-template-columns: minmax(0, 1fr);
+  flex: none;
+  gap: 4px;
+}
+.tl-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  color: var(--frost);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(11px, 0.78em, 14px);
+}
+.tl-count .ico {
+  width: 1.04em;
+  height: 1.04em;
+}
+.lane .todo-bar:has(.tl-meter) {
+  position: relative;
+  padding-bottom: 4px;
+}
+.tl-meter {
+  position: absolute;
+  bottom: 3px;
+  inset-inline: 5px;
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(to right, currentColor var(--filled), color-mix(in srgb, currentColor 22%, transparent) 0);
+  pointer-events: none;
+}
+.tl-meter.segmented {
+  mask: linear-gradient(to right, black calc(100% - min(16%, 2px)), transparent 0) 0 0 / calc(100% / var(--parts)) 100% repeat-x;
+}
+#calendar .tl-meter {
+  bottom: 1px;
+  height: 2px;
+}
+.tl-bar .tl-sort.is-sorted {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+#popup [data-choice^="tl:order:"] + [data-choice^="tl:direction:"] {
+  border-top: 1px solid var(--line);
+  margin-top: 3px;
+  border-radius: 0 0 1rem 1rem;
+}
+#popup [data-choice^="tl:"]:has(.ico) {
+  color: var(--ink);
+}
+@container (max-width: 800px) {
+  .tl-bar .tl-sort span,
+  .tl-bar .tl-sort .ico:last-child {
+    display: none;
+  }
+  .tl-bar .tl-sort {
+    padding-inline: 0;
+    width: 42px;
+  }
+}
+@container (max-width: 380px) {
+  .tl-tabs button {
+    padding-inline: 7px;
+    font-size: 12px;
+  }
+  .tl-bar {
+    gap: 3px;
+  }
+  .tl-bar > button {
+    min-width: 38px;
+    width: 38px;
+  }
+}
+@container (max-width: 320px) {
+  .tl-bar {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .tl-tabs {
+    flex: 1 0 100%;
+  }
+  .tl-tabs button {
+    flex: 1;
+    white-space: nowrap;
+  }
+}
+@media (max-width: 619px) {
+  .tl-rank {
+    width: 2.9rem;
+  }
+  .tl-count .ico {
     display: none;
   }
 }

@@ -10149,3 +10149,35 @@ html.handheld:root:has(#app) {
     overflow: auto;
   }
 }
+
+/* Keep all document scopes reachable on small screens. */
+#search-hits .tabs {
+  max-width: 100%;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+#search-hits .tabs button {
+  flex: none;
+  white-space: nowrap;
+}
+@media (max-width: 540px) {
+  #search-hits .tabs button {
+    font-size: 12px;
+    padding-inline: 7px;
+    min-width: 0;
+  }
+}
+.section-tools .technical-picker {
+  max-width: min(49vw, 24rem);
+  height: 38px;
+  background: var(--solid);
+  color: var(--frost);
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: clamp(13px, 1.25rem, 17px);
+  cursor: pointer;
+  min-width: 0;
+  text-overflow: ellipsis;
+  font-weight: 550;
+}

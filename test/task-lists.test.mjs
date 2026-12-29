@@ -122,3 +122,43 @@ test('Independent edits survive a merge, conflicting changes do not overwrite', 
   b.personalTodos[0].name = 'changed';
   assert.throws(() => mergeData(base, a, b), /Concurrent edit/);
 });
+
+test('Task order uses separate planned and actual dates, nulls last, with stable ties', () => {
+  const { orderedTasks } = runInNewContext(code + '\n;({orderedTasks})', {
+    module: {}, require: () => ({ Plugin: class {}, ItemView: class {}, Platform: {} }),
+  });
+  const tasks = [
+    { id: 'a', priority: 'P1', created: 10, done: true, finished: 80, due: '2027-02-04' },
+    { id: 'b', priority: 'P2', created: 50, done: false, finished: 0, start: '2027-01-01' },
+    { id: 'c', priority: 'P0', created: 30, done: true, finished: 60, due: '2027-01-01', start: '2026-12-31' },
+    { id: 'd', priority: 'P1', starred: true, done: false, finished: 70 },
+  ];
+  const ids = (order) => orderedTasks(tasks, order).map((t) => t.id).join('');
+  for (const [key, first, reverse] of [
+    ['default', 'cadb', 'badc'],
+    ['created', 'bcad', 'acbd'],
+    ['start', 'cbad', 'bcad'],
+    ['due', 'cabd', 'acbd'],
+    ['finished', 'acbd', 'cabd'],
+  ]) {
+    assert.equal(ids(key), first, key);
+    assert.equal(ids(key + '-reverse'), reverse, key);
+  }
+  assert.equal(ids('star'), 'dabc');
+  assert.equal(ids('manual'), 'abcd');
+});
+test('List ordering persists independently from the dashboard and does not edit tasks', async () => {
+  const { plugin, disk, workbenchData } = device();
+  await plugin.initStore();
+  assert.equal(plugin.get('listOrder'), 'manual');
+  assert.ok(plugin.put('listOrder', 'start-reverse'));
+  assert.ok(plugin.put('todoOrder', 'finished'));
+  await plugin.saving;
+  await plugin.initStore();
+  assert.equal(plugin.get('listOrder'), 'start-reverse');
+  assert.equal(plugin.get('todoOrder'), 'finished');
+  assert.deepEqual(disk.data.personalTodos, basic.personalTodos);
+  const safe = workbenchData({ ...basic, listOrder: '__proto__', todoOrder: 'unknown' });
+  assert.equal(safe.listOrder, 'manual');
+  assert.equal(safe.todoOrder, 'default');
+});
