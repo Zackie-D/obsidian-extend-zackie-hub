@@ -5793,7 +5793,7 @@ select option {
   border-right: 1px solid var(--line);
   z-index: 1;
 }
-.plan-name small {
+.plan-name > small {
   margin-left: auto;
   max-width: 8rem;
   flex: none;

@@ -50,7 +50,7 @@ async function openWorkbench(page, mobile) {
         events: [],
         light: true,
         personalTodos: [
-          { id: 'sample', name: 'Example', note: 'Long note\n'.repeat(100), assignee: 'Owner' },
+          { id: 'sample', name: 'Review the final presentation and confirm the next steps', note: 'Long note\n'.repeat(100), assignee: 'Owner' },
         ],
       }));
       data.usage = false;
@@ -149,9 +149,40 @@ async function check(page, mobile) {
   const saved = await page.evaluate(() => window.data.personalTodos[0]);
   assert.equal(saved.subtasks[0].name, 'Last subtask');
   assert.equal(saved.starred, true);
+  await checkTimeline(page, mobile);
   if (mobile) await checkMobilePages(page);
   assert.deepEqual(errors, []);
 }
+
+// The assignee and the note are both <small> elements. Only the assignee
+// belongs at the trailing edge of the sticky timeline column.
+async function checkTimeline(page, mobile) {
+  const frame = page.frameLocator('iframe');
+  await frame.locator('[data-display=plan]').evaluate((el) => el.click());
+  for (const width of mobile ? [393, 820] : [1440, 2040]) {
+    await page.setViewportSize({ width, height: 860 });
+    for (const days of [7, 14, 30]) {
+      await frame.locator('[data-zoom="' + days + '"]').evaluate((el) => el.click());
+      const result = await frame.locator('.plan-name').first().evaluate((row) => {
+        const title = row.querySelector('.overview-name strong').getBoundingClientRect();
+        const note = row.querySelector('.overview-name small').getBoundingClientRect();
+        const owner = row.querySelector(':scope > small').getBoundingClientRect();
+        return {
+          visible: note.width > 0,
+          aligned: Math.abs(title.left - note.left) < 1 && Math.abs(title.width - note.width) < 1,
+          contained:
+            note.top >= title.bottom &&
+            note.bottom <= row.getBoundingClientRect().bottom &&
+            (!owner.width || note.right < owner.left),
+        };
+      });
+      const label = width + 'px, ' + days + ' days';
+      assert.equal(result.visible, !mobile || width >= 620, label);
+      if (result.visible) assert.ok(result.aligned && result.contained, label);
+    }
+  }
+}
+
 // Exercise the same instance through folding and rotation, including the short
 // viewport where a fixed minimum page height used to cover the bottom actions.
 async function checkMobilePages(page) {
@@ -214,7 +245,7 @@ async function checkMobilePages(page) {
       });
       await check(page, mobile);
       await page.close();
-      console.log(mobile ? 'Mobile dialogs and pages passed' : 'Desktop dialogs passed');
+      console.log(mobile ? 'Mobile dialogs, timeline and pages passed' : 'Desktop dialogs and timeline passed');
     }
   } finally {
     await browser.close();
