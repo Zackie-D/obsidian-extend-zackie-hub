@@ -185,6 +185,7 @@ const taskSnapshot = () => ({ items: plugin.get('personalTodos', []), lists: tas
 let undoTasks,
   selectedList = '',
   listSort = plugin.get('listOrder', 'manual'),
+  showTimelineCompleted = false,
   tlQuick = null;
 const expandedTasks = new Set(),
   openCompleted = new Set();
@@ -217,6 +218,17 @@ function listSortButton() {
 function setListOrder(order) {
   listSort = order;
   if (!plugin.put('listOrder', order)) toast('排序已应用，暂时无法保存偏好');
+}
+function timelineHeading(doneCount) {
+  if (!doneCount) return '待办 / 执行人';
+  const toggle = tlButton(
+    'timeline-completed',
+    (showTimelineCompleted ? '收起' : '显示') + '已完成待办，共 ' + doneCount + ' 项',
+    icon(showTimelineCompleted ? 'down' : 'right') + '已完成 ' + doneCount,
+    'tl-history',
+    'aria-expanded="' + showTimelineCompleted + '"',
+  );
+  return `<span class="trunc">待办<span class="tl-owner-heading"> / 执行人</span></span>${toggle}`;
 }
 function timelineBadge(t) {
   const progress = subtaskProgress(t);
@@ -381,6 +393,7 @@ function listFilters() {
     ownerFilter = $('#tl-owner').value;
     overviewP = $('#tl-priority').value;
     scope = $('#tl-status').value;
+    if (scope !== 'all') showTimelineCompleted = false;
     modal.close();
     overview();
   };
@@ -530,6 +543,11 @@ function taskAction(el) {
       break;
     case 'group':
       focusList(id);
+      break;
+    case 'timeline-completed':
+      showTimelineCompleted = !showTimelineCompleted;
+      overview(true);
+      $('.tl-history')?.focus({ preventScroll: true });
       break;
     case 'completed':
     case 'expand': {

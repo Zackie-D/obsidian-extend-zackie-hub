@@ -1095,6 +1095,51 @@ dialog.glass:is(.edit-todo, .tl-dialog) footer .solid-cta:hover { filter: bright
   bottom: 1px;
   height: 2px;
 }
+.tl-history {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  margin-inline-start: auto;
+  padding: 0 0.8em;
+  min-height: 2.4em;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  color: var(--frost);
+  background: var(--control);
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+.tl-history .ico {
+  width: 1em;
+  height: 1em;
+}
+.tl-history:hover,
+.tl-history[aria-expanded="true"] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 9%, var(--control));
+  border-color: color-mix(in srgb, var(--ink) 20%, var(--line));
+}
+.tl-all-done {
+  padding-block: 3rem;
+  color: var(--frost);
+  text-align: center;
+}
+.handheld .plan-line > span:has(.tl-history) {
+  padding-inline: 6px;
+  gap: 3px;
+  font-size: 12px;
+}
+.handheld .tl-history {
+  min-height: 36px;
+  padding-inline: 6px;
+}
+@media (max-width: 499px) {
+  .handheld .tl-owner-heading {
+    display: none;
+  }
+}
 .tl-bar .tl-sort.is-sorted {
   color: var(--ink);
   border-color: color-mix(in srgb, var(--ink) 22%, transparent);

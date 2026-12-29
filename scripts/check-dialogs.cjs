@@ -153,6 +153,7 @@ async function check(page, mobile) {
   assert.equal(saved.starred, true);
   await checkTimeline(page, mobile);
   await checkTaskTools(page, mobile);
+  await checkTimelineCompleted(page, mobile);
   if (mobile) await checkMobilePages(page);
   await checkLibraries(page, mobile);
   assert.deepEqual(errors, []);
@@ -248,6 +249,78 @@ async function checkTaskTools(page, mobile) {
   await click('[data-tl=sort]');
   await click('[data-choice="tl:order:manual"]');
   assert.deepEqual(await order('.tl-title'), ['sample', 'point', 'undated']);
+}
+
+// Completion visibility belongs to the timeline, independently of the list folds.
+async function checkTimelineCompleted(page, mobile) {
+  const frame = page.frameLocator('iframe');
+  const click = (selector) => frame.locator(selector).first().evaluate((el) => el.click());
+  const rows = () => frame.locator('.overview-name').evaluateAll((buttons) => buttons.map((b) => b.dataset.edit));
+  const toggle = frame.locator('[data-tl=timeline-completed]');
+  const toggleHistory = async () => {
+    const { x, y, width, height } = await toggle.boundingBox();
+    const center = [x + width / 2, y + height / 2];
+    if (mobile) await page.touchscreen.tap(...center);
+    else await page.mouse.click(...center);
+  };
+  const filter = async (status, priority = 'all') => {
+    await click('[data-tl=filter]');
+    await frame.locator('#tl-status').selectOption(status);
+    await frame.locator('#tl-priority').selectOption(priority);
+    await click('#tl-apply');
+  };
+  await click('[data-display=plan]');
+  assert.equal(await toggle.count(), 0);
+  await click('.plan-name [data-toggle=sample]');
+  assert.deepEqual(await rows(), ['point', 'undated']);
+  assert.match(await toggle.textContent(), /已完成 1/);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  for (const width of mobile ? [320, 393, 540, 820] : [1024, 1440]) {
+    await page.setViewportSize({ width, height: 820 });
+    const fits = await toggle.evaluate((button) => {
+      const heading = button.parentElement;
+      const rect = button.getBoundingClientRect();
+      const bounds = heading.getBoundingClientRect();
+      const label = heading.querySelector('.trunc');
+      return rect.right <= bounds.right && rect.bottom <= bounds.bottom && rect.left >= bounds.left &&
+        label.clientWidth >= label.scrollWidth && label.getBoundingClientRect().right <= rect.left &&
+        button.ownerDocument.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.closest('button') === button;
+    });
+    assert.ok(fits, 'Completed control fits the sticky header at ' + width);
+  }
+  await click('[data-tl=sort]');
+  await click('[data-choice="tl:order:default"]');
+  assert.deepEqual(await rows(), ['point', 'undated']);
+  await toggleHistory();
+  assert.deepEqual(await rows(), ['point', 'sample', 'undated']);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  await click('[data-zoom="30"]');
+  await click('[data-action=gnext]');
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  await toggleHistory();
+  await click('.plan-name [data-toggle=point]');
+  assert.match(await toggle.textContent(), /已完成 2/);
+  await filter('all', 'P1');
+  assert.deepEqual(await rows(), []);
+  assert.match(await toggle.textContent(), /已完成 1/);
+  await toggleHistory();
+  assert.deepEqual(await rows(), ['sample']);
+  await filter('done');
+  assert.equal(await toggle.count(), 0);
+  assert.deepEqual(await rows(), ['point', 'sample']);
+  await click('[data-tl=reset]');
+  assert.deepEqual(await rows(), ['undated']);
+  await click('.plan-name [data-toggle=undated]');
+  assert.equal(await frame.locator('.tl-all-done').count(), 1);
+  await toggleHistory();
+  assert.deepEqual(await rows(), ['point', 'sample', 'undated']);
+  await click('.plan-name [data-toggle=point]');
+  await click('[data-display=list]');
+  assert.equal(await frame.locator('.tl-title[data-edit=point]').count(), 1);
+  assert.equal(await frame.locator('.tl-done .tl-title').count(), 0);
+  await click('[data-display=plan]');
+  assert.deepEqual(await rows(), ['point']);
+  assert.match(await toggle.textContent(), /已完成 2/);
 }
 
 async function checkLibraries(page, mobile) {

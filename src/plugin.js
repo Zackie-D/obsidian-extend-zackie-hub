@@ -2747,6 +2747,9 @@ function mount(window, document, data, plugin, desk) {
   const rowName = (t) =>
     `<div class="todo-ident">${todoCheck(t)}<button data-edit="${t.id}" class="trunc overview-name" title="${esc(t.name)}"><strong class="trunc">${esc(t.name)}</strong>${t.note ? '<small class="trunc">' + esc(t.note) + '</small>' : ''}</button></div>`;
   function planRows(list) {
+    // An explicit "completed" filter already requests all matching history.
+    const doneCount = scope === 'all' ? list.filter((t) => t.done).length : 0;
+    const rows = doneCount && !showTimelineCompleted ? list.filter((t) => !t.done) : list;
     const start = overviewOffset - Math.floor(zoom * 0.38);
     return `<div class="plan-header">${mobile ? dateKey(shift(overviewOffset)).slice(0, 7).replace("-", ".") : `${shift(overviewOffset).getFullYear()} 年 ${shift(overviewOffset).getMonth() + 1} 月`}
  <button class="bare" data-action="gprev" aria-label="上一周期">${icon('left')}</button><button class="bare" data-action="gnext" aria-label="下一周期">${icon('right')}</button>
@@ -2760,8 +2763,8 @@ function mount(window, document, data, plugin, desk) {
    zoom,
  )}</div>
  <div class="overview-scroll"><div class="plan-grid" style="--days:${zoom};--min-width:${36 + zoom * 3.5}rem">
- <div class="plan-line over-head"><span>待办 / 执行人</span><div class="dates">${calendarDays(start, zoom, true)}</div></div>
- ${list
+ <div class="plan-line over-head"><span>${timelineHeading(doneCount)}</span><div class="dates">${calendarDays(start, zoom, true)}</div></div>
+ ${rows
    .map((t) => {
      const p = planFor(t);
      const at = p && (p.r < start ? p.r : p.l);
@@ -2769,7 +2772,8 @@ function mount(window, document, data, plugin, desk) {
   ${!p ? `<button data-edit="${t.id}" class="plan-jump">未排期 · 设置日期</button>` : overlaps(p, start, zoom) ? barFor(t, p, start, zoom, true) : `<button class="plan-jump ${at >= start + zoom ? 'after' : ''}" data-date="${at}">${at < start ? '‹ ' : ''}${dateKey(shift(at))}${at >= start + zoom ? ' ›' : ''}</button>`}
   </div></div>`;
    })
-   .join('')}</div></div>`;
+   .join('')}</div>
+ ${rows.length ? '' : '<div class="tl-all-done">当前待办已全部完成</div>'}</div>`;
   }
   document.addEventListener('change', (e) => {
     const el = e.target,
@@ -4079,6 +4083,7 @@ function mount(window, document, data, plugin, desk) {
     } else if (d.toggle) changeTodo(d.toggle);
     else if (d.stepid) changeTodo(d.stepid, 'step');
     else if (d.display) {
+      if (mode !== d.display) showTimelineCompleted = false;
       mode = d.display;
       overview();
     } else if (d.edit) {
