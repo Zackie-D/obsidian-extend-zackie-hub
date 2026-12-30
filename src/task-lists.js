@@ -186,6 +186,7 @@ let undoTasks,
   selectedList = '',
   listSort = plugin.get('listOrder', 'manual'),
   showTimelineCompleted = false,
+  showHomeCompleted = false,
   tlQuick = null;
 const expandedTasks = new Set(),
   openCompleted = new Set();
@@ -196,39 +197,44 @@ function orderLabel(order) {
 }
 function orderMenu(anchor, order, fields) {
   const { key, descending, labels } = taskOrder(order);
-  const options = Object.entries(fields).map(([field, label]) => ['tl:order:' + field, label]);
+  const target = anchor.dataset.tl === 'home-sort' ? ':timeline' : '';
+  const options = Object.entries(fields).map(([field, label]) => ['tl:order:' + field + target, label]);
   if (taskOrders.has(order)) {
     labels.forEach((label, i) => {
       const checked = descending === !!i;
       const value = checked ? order : order === key ? key + '-reverse' : key;
-      options.push(['tl:direction:' + value, label + (checked ? icon('check') : '')]);
+      options.push(['tl:direction:' + value + target, label + (checked ? icon('check') : '')]);
     });
   }
-  menu(anchor, options, 'tl:order:' + key);
+  menu(anchor, options, 'tl:order:' + key + target);
 }
-function listSortButton() {
+function listSortButton(home = false) {
   const { key, descending } = taskOrder(listSort);
   const manual = key === 'manual';
   const label = manual ? '排序' : tlSorts[key];
   const glyph = manual || key === 'star' || descending ? 'sort' : 'arrow-up-narrow-wide';
-  return tlButton('sort', '待办排序 · ' + orderLabel(listSort),
+  return tlButton(home ? 'home-sort' : 'sort', '待办排序 · ' + orderLabel(listSort),
     icon(glyph) + '<span>' + label + '</span>' + icon('down'),
-    'tl-filter tl-sort' + (manual ? '' : ' is-sorted'), 'aria-haspopup="true"');
+    (home ? 'flat time-sort' : 'tl-filter tl-sort') + (manual ? '' : ' is-sorted'), 'aria-haspopup="true"');
 }
 function setListOrder(order) {
   listSort = order;
   if (!plugin.put('listOrder', order)) toast('排序已应用，暂时无法保存偏好');
 }
+function completedToggle(doneCount, home = false) {
+  if (!doneCount) return '';
+  const expanded = home ? showHomeCompleted : showTimelineCompleted;
+  return tlButton(
+    home ? 'home-completed' : 'timeline-completed',
+    (expanded ? '收起' : '显示') + '已完成待办，共 ' + doneCount + ' 项',
+    icon(expanded ? 'down' : 'right') + '已完成 ' + doneCount,
+    home ? 'flat time-history' : 'tl-history',
+    'aria-expanded="' + expanded + '"',
+  );
+}
 function timelineHeading(doneCount) {
   if (!doneCount) return '待办 / 执行人';
-  const toggle = tlButton(
-    'timeline-completed',
-    (showTimelineCompleted ? '收起' : '显示') + '已完成待办，共 ' + doneCount + ' 项',
-    icon(showTimelineCompleted ? 'down' : 'right') + '已完成 ' + doneCount,
-    'tl-history',
-    'aria-expanded="' + showTimelineCompleted + '"',
-  );
-  return `<span class="trunc">待办<span class="tl-owner-heading"> / 执行人</span></span>${toggle}`;
+  return `<span class="trunc">待办<span class="tl-owner-heading"> / 执行人</span></span>${completedToggle(doneCount)}`;
 }
 function timelineBadge(t) {
   const progress = subtaskProgress(t);
@@ -544,6 +550,11 @@ function taskAction(el) {
     case 'group':
       focusList(id);
       break;
+    case 'home-completed':
+      showHomeCompleted = !showHomeCompleted;
+      timeline(readTodos(), true);
+      $('.time-history')?.focus({ preventScroll: true });
+      break;
     case 'timeline-completed':
       showTimelineCompleted = !showTimelineCompleted;
       overview(true);
@@ -586,12 +597,13 @@ function taskAction(el) {
       mode = 'list';
       overview();
       break;
+    case 'home-sort':
     case 'sort':
       orderMenu(el, listSort, tlSorts);
       break;
     case 'order':
     case 'direction': {
-      const board = page === 'home';
+      const board = page === 'home' && sub !== 'timeline';
       const current = board ? todoOrder : listSort;
       const order = action === 'order' && taskOrder(current).key === id ? current : id;
       if (board) {
@@ -603,6 +615,11 @@ function taskAction(el) {
       } else {
         if (!taskOrders.has(order) && order !== 'manual' && order !== 'star') return;
         setListOrder(order);
+        if (page === 'home') {
+          timeline(readTodos(), true);
+          $('.time-sort').focus({ preventScroll: true });
+          break;
+        }
         const left = $('.overview-scroll')?.scrollLeft;
         overview();
         if (left) $('.overview-scroll').scrollLeft = left;

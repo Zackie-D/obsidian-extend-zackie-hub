@@ -1461,7 +1461,7 @@ function mount(window, document, data, plugin, desk) {
     return t.status === k;
   }
   function sortTodos(list, order) {
-    // Alerts and the compact calendar keep open tasks first. User-selected dates sort strictly.
+    // Alerts keep open tasks first. User-selected dates sort strictly.
     return orderedTasks(list, order ?? todoOrder, order === 'due' || (!order && todoOrder === 'default'));
   }
   const todoCheck = (t) =>
@@ -2644,7 +2644,7 @@ function mount(window, document, data, plugin, desk) {
       corner = $('#calendar .time-corner');
     if (!rows?.clientHeight) return;
     const total = Number(corner.dataset.total),
-      more = rows.scrollHeight > rows.clientHeight + 1;
+      more = total > 0 && rows.scrollHeight > rows.clientHeight + 1;
     const end = rows.scrollTop + rows.clientHeight >= rows.scrollHeight - 1;
     const height = rows.scrollHeight / (total || 1);
     const first = Math.max(0, Math.round(rows.scrollTop / height));
@@ -2690,22 +2690,19 @@ function mount(window, document, data, plugin, desk) {
     $('#month').textContent = shift(offset).getFullYear() + '年 ' + (shift(offset).getMonth() + 1) + '月';
     cal.style.setProperty('--days', range);
     cal.style.setProperty('--today', (-start + 0.5) / range);
-    // The date window clips bars, never the task list. Keep current tasks first.
-    const current = [],
-      outside = [],
-      undated = [];
-    for (const t of sortTodos([...items], 'due')) {
-      const p = planFor(t);
-      const group = !p ? undated : overlaps(p, start, range) ? current : outside;
-      group.push({ t, p });
-    }
-    const list = [...current, ...outside, ...undated];
+    // Only clip bars to the date window. Both timelines use the same task order.
+    const doneCount = items.filter((t) => t.done).length;
+    if (!doneCount) showHomeCompleted = false;
+    const visible = showHomeCompleted ? items : items.filter((t) => !t.done);
+    const list = orderedTasks(visible, listSort).map((t) => ({ t, p: planFor(t) }));
+    const hasCurrent = list.some(({ p }) => p && overlaps(p, start, range));
+    $('.time-tools').innerHTML = completedToggle(doneCount, true) + listSortButton(true);
     const unscheduled = items.filter((t) => matches(t, 'undated')).length;
     $('#source').textContent = unscheduled ? '未排期 ' + unscheduled : '';
     timelineResize.disconnect();
     cal.innerHTML = `<button class="time-corner" data-total="${list.length}" aria-controls="timelineRows" disabled><span>${list.length} 项待办</span>${icon('down')}</button><div class="dates">${calendarDays(start, range)}</div>
- <div id="timelineRows" class="scroll-rows" role="region" tabindex="0" aria-label="上下滚动查看全部待办排期">${list.map(({ t, p }) => `<button class="lane-name" data-edit="${t.id}" title="${esc(t.name + ' · ' + t.assignee)}">${badge(t)}<span class="trunc">${esc(t.name)}</span><small class="trunc">${esc(t.assignee)}</small></button><div class="lane">${timelineCell(t, p, start)}</div>`).join('') || '<button class="no-lane" data-openview="all">暂无待办，查看待办清单 →</button>'}</div>
- ${start <= 0 && start + range > 0 && current.length ? '<i class="now-line"></i>' : ''}`;
+ <div id="timelineRows" class="scroll-rows" role="region" tabindex="0" aria-label="上下滚动查看全部待办排期">${list.map(({ t, p }) => `<button class="lane-name" data-edit="${t.id}" title="${esc(t.name + ' · ' + t.assignee)}">${badge(t)}<span class="trunc">${esc(t.name)}</span><small class="trunc">${esc(t.assignee)}</small></button><div class="lane">${timelineCell(t, p, start)}</div>`).join('') || (doneCount ? '<span class="no-lane">待办已全部完成</span>' : '<button class="no-lane" data-openview="all">暂无待办，查看待办清单 →</button>')}</div>
+ ${start <= 0 && start + range > 0 && hasCurrent ? '<i class="now-line"></i>' : ''}`;
     const rows = $('#timelineRows'),
       corner = $('.time-corner');
     rows.scrollTop = top;
@@ -3688,6 +3685,7 @@ function mount(window, document, data, plugin, desk) {
     hideTip();
     clearTimeout(wheelTimer);
     if (page !== key) settle();
+    if (page !== key && key === 'home') showHomeCompleted = false;
     if (page === 'galaxy' && key === page && galaxy) {
       modal.close();
       closePanel();

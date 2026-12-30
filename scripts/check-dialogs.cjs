@@ -156,6 +156,7 @@ async function check(page, mobile) {
   await checkTimelineCompleted(page, mobile);
   if (mobile) await checkMobilePages(page);
   await checkLibraries(page, mobile);
+  await checkHomeTimeline(page, mobile);
   assert.deepEqual(errors, []);
 }
 
@@ -322,6 +323,84 @@ async function checkTimelineCompleted(page, mobile) {
   assert.deepEqual(await rows(), ['point']);
   assert.match(await toggle.textContent(), /已完成 2/);
 }
+
+// The home calendar shares the list order, but neither its expansion state nor the board order.
+async function checkHomeTimeline(page, mobile) {
+  const frame = page.frameLocator('iframe');
+  const click = (selector) => frame.locator(selector).first().evaluate((el) => el.click());
+  const home = () => click('#nav [data-nav=home]');
+  const rows = () => frame.locator('#timelineRows .lane-name').evaluateAll((nodes) => nodes.map((n) => n.dataset.edit));
+  const toggle = frame.locator('.time-history');
+  const choose = async (key) => {
+    await click('.time-sort');
+    await click(`[data-choice="tl:${key}:timeline"]`);
+  };
+  await page.evaluate(() => {
+    const today = new Date();
+    const due = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, '0'), String(today.getDate()).padStart(2, '0')].join('-');
+    window.data.personalTodos = [
+      { id: 'open', name: 'Open', created: 10, priority: 'P2', due },
+      { id: 'closed', name: 'Closed', created: 30, priority: 'P1', done: true, status: 'done', finished: 40 },
+      { id: 'later', name: 'Later', created: 20, priority: 'P0', due: '2099-01-01' },
+    ];
+  });
+  await home();
+  assert.deepEqual(await rows(), ['later', 'open']);
+  assert.match(await toggle.textContent(), /已完成 1/);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await frame.locator('.time-corner').getAttribute('data-total'), '2');
+  await click('.time-history');
+  assert.deepEqual(await rows(), ['later', 'closed', 'open']);
+  await choose('order:created');
+  assert.deepEqual(await rows(), ['closed', 'later', 'open']);
+  await choose('direction:created-reverse');
+  await click('[data-action=forward]');
+  await click('[data-action=range]');
+  assert.deepEqual(await rows(), ['open', 'later', 'closed']);
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(await frame.locator('#sortName').textContent(), '优先级');
+  await click('[data-action=sort]');
+  await click('[data-choice="tl:order:due"]');
+  assert.equal(await frame.locator('#sortName').textContent(), '截止日期');
+  assert.equal(await page.evaluate(() => window.data.listOrder), 'created-reverse');
+  assert.deepEqual(await rows(), ['open', 'later', 'closed']);
+  for (const width of mobile ? [320, 360, 393, 540, 740, 820] : [320, 701, 768, 1024, 1120, 1366, 1920]) {
+    await page.setViewportSize({ width, height: 840 });
+    const fits = await frame.locator('.time-head').evaluate((head) => {
+      const bounds = head.getBoundingClientRect();
+      const controls = [...head.querySelectorAll('h2, #month, button')].filter((n) => n.offsetWidth);
+      const title = head.querySelector('h2').getBoundingClientRect();
+      const tools = head.querySelector('.time-tools').getBoundingClientRect();
+      return title.right <= tools.left && controls.every((n) => {
+        const rect = n.getBoundingClientRect();
+        return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 &&
+          rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1 && n.scrollWidth <= n.clientWidth + 1;
+      });
+    });
+    assert.ok(fits, 'Home timeline tools fit at ' + width);
+  }
+  await click('.time-history');
+  assert.deepEqual(await rows(), ['open', 'later']);
+  await click('.time-history');
+  await click('#nav [data-nav=projects]');
+  await click('[data-display=plan]');
+  assert.equal(await frame.locator('.tl-history').getAttribute('aria-expanded'), 'false');
+  assert.match(await frame.locator('.tl-sort').getAttribute('title'), /创建时间.*从早到晚/);
+  await home();
+  assert.deepEqual(await rows(), ['open', 'later']);
+  await click('#todoList [data-toggle=open]');
+  assert.deepEqual(await rows(), ['later']);
+  assert.match(await toggle.textContent(), /已完成 2/);
+  await click('#todoList [data-toggle=later]');
+  assert.match(await frame.locator('.no-lane').textContent(), /全部完成/);
+  await click('.time-history');
+  assert.deepEqual(await rows(), ['open', 'later', 'closed']);
+  await page.evaluate(() => { window.data.personalTodos = []; });
+  await click('[data-action=today]');
+  assert.equal(await toggle.count(), 0);
+  assert.match(await frame.locator('.no-lane').textContent(), /暂无待办/);
+}
+
 
 async function checkLibraries(page, mobile) {
   const frame = page.frameLocator('iframe');

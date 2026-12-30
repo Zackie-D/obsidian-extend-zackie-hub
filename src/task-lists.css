@@ -1140,6 +1140,110 @@ dialog.glass:is(.edit-todo, .tl-dialog) footer .solid-cta:hover { filter: bright
     display: none;
   }
 }
+.timeline {
+  container: home-time / inline-size;
+}
+.time-head {
+  min-height: 26px;
+}
+.time-head .flat {
+  min-height: 24px;
+  min-width: 24px;
+}
+.time-head #source:empty {
+  display: none;
+}
+.time-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+#app .time-tools .flat {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4em;
+  white-space: nowrap;
+  padding-inline: 0.8em;
+}
+.time-tools .ico {
+  width: 1.1em;
+  height: 1.1em;
+}
+#app .time-tools .flat:is([aria-expanded="true"], .is-sorted) {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 8%, var(--control));
+}
+#calendar span.no-lane {
+  text-align: center;
+  align-self: center;
+}
+@container home-time (max-width: 780px) {
+  #app .time-head {
+    gap: 5px;
+  }
+  .time-head > i,
+  .time-tools .time-sort .ico:last-child {
+    display: none;
+  }
+}
+@container home-time (max-width: 650px) {
+  .time-head #source {
+    display: none;
+  }
+  html:not(.handheld) #app .time-head .flat {
+    padding-inline: 0.5em;
+  }
+  html:not(.handheld) .time-sort span {
+    display: none;
+  }
+}
+@container home-time (max-width: 465px) {
+  html:not(.handheld) #app .time-head #month {
+    display: none;
+  }
+}
+@container home-time (max-width: 405px) {
+  html:not(.handheld) #app:not(.sub) .time-head {
+    gap: 2px;
+  }
+}
+@container home-time (max-width: 355px) {
+  html:not(.handheld) #app .time-head h2:before,
+  html:not(.handheld) #app .time-head [data-action="range"] i {
+    display: none;
+  }
+  html:not(.handheld) #app .time-head .flat {
+    padding-inline: 0.2em;
+  }
+}
+@container home-time (max-width: 560px) {
+  .handheld #app .time-head .time-tools .flat {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+  .handheld #app .time-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) repeat(4, auto);
+    gap: 2px 5px;
+  }
+  .handheld #app .time-head h2 {
+    grid-area: 1 / 1 / 2 / -1;
+    justify-self: start;
+  }
+  .handheld #app .time-head .time-tools {
+    grid-area: 1 / 1 / 2 / -1;
+    justify-self: end;
+  }
+  .handheld #app .time-head .spacer {
+    display: none;
+  }
+  .handheld #app .timeline .time-head #month {
+    display: block;
+    white-space: nowrap;
+  }
+}
+
 .tl-bar .tl-sort.is-sorted {
   color: var(--ink);
   border-color: color-mix(in srgb, var(--ink) 22%, transparent);
